@@ -24,6 +24,7 @@ import signal
 import ssl
 import subprocess
 import sys
+import threading
 import urllib.parse
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
@@ -254,8 +255,39 @@ STRIP_CLIENT_AUTH_HEADERS = frozenset(
         "x-http-method",
         "x-http-method-override",
         "x-method-override",
+        # Some servers and frameworks let these replace the path or host that was checked here.
+        "x-original-url",
+        "x-original-uri",
+        "x-rewrite-url",
+        "forwarded",
     }
 )
+
+# A guest must not be able to fill the Mac's memory or threads through its own proxy.
+MAX_BODY_BYTES = 64 * 1024 * 1024
+MAX_BUFFERED_BYTES = 256 * 1024 * 1024  # all requests of the session together
+MAX_CONNECTIONS = 64
+CLIENT_TIMEOUT_SECONDS = 300
+
+
+class RequestRejected(Exception):
+    """The guest's request cannot be read safely. Carries the status to answer with."""
+
+    def __init__(self, status: int, error: str):
+        super().__init__(error)
+        self.status = status
+        self.error = error
+
+
+def is_stripped_header(name: str) -> bool:
+    """Headers that are never forwarded. CGI/WSGI servers read X_Foo as X-Foo, so drop underscores."""
+    lower = name.lower()
+    return (
+        lower in HOP_BY_HOP_HEADERS
+        or lower in STRIP_CLIENT_AUTH_HEADERS
+        or lower.startswith("x-forwarded-")
+        or "_" in lower
+    )
 
 
 def load_keychain_secret(env_var: str) -> Optional[str]:
@@ -312,6 +344,9 @@ def has_path_traversal(raw_path: str) -> bool:
     lower = raw_path.lower()
     if "%2e" in lower or "%2f" in lower or "%5c" in lower or "\\" in raw_path:
         return True
+    # Double encoding (%252e) and control characters: the upstream may decode once more than we do.
+    if "%25" in lower or re.search(r"%[01][0-9a-f]|%7f", lower):
+        return True
     if "//" in raw_path:
         return True
     segments = raw_path.split("/")
@@ -339,7 +374,37 @@ class ProxyServer(http.server.ThreadingHTTPServer):
         self.allow_networks = allow_networks
         self.verbose = verbose
         self.ssl_context = ssl.create_default_context()
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self._buffer_lock = threading.Lock()
+        self._buffered = 0
         super().__init__(server_address, ProxyHandler)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def reserve_buffer(self, size: int) -> bool:
+        with self._buffer_lock:
+            if self._buffered + size > MAX_BUFFERED_BYTES:
+                return False
+            self._buffered += size
+            return True
+
+    def release_buffer(self, size: int) -> None:
+        with self._buffer_lock:
+            self._buffered -= size
 
     def verify_request(self, request, client_address) -> bool:
         if not self.allow_networks:
@@ -353,6 +418,7 @@ class ProxyServer(http.server.ThreadingHTTPServer):
 
 class ProxyHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = CLIENT_TIMEOUT_SECONDS
 
     def log_message(self, fmt: str, *args) -> None:
         if getattr(self.server, "verbose", False):
@@ -396,43 +462,80 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
 
         return query_token, filtered_query
 
-    def _read_request_body(self) -> bytes:
-        te = (self.headers.get("Transfer-Encoding") or "").lower()
-        if "chunked" in te:
-            chunks: List[bytes] = []
-            while True:
-                line = self.rfile.readline()
-                if not line:
-                    break
-                size_str = line.split(b";", 1)[0].strip()
-                if not size_str:
-                    break
-                chunk_size = int(size_str, 16)
-                if chunk_size == 0:
-                    # consume trailing CRLF
-                    self.rfile.readline()
-                    break
-                data = self.rfile.read(chunk_size)
-                chunks.append(data)
-                self.rfile.read(2)  # trailing CRLF
-            return b"".join(chunks)
+    def _read_exact(self, size: int, chunks: List[bytes]) -> None:
+        """Read size bytes in small steps, so that memory grows only with data that really arrives."""
+        while size:
+            step = min(size, 1024 * 1024)
+            if not self.server.reserve_buffer(step):  # type: ignore[attr-defined]
+                raise RequestRejected(503, "proxy_busy")
+            self._reserved += step
+            data = self.rfile.read(step)
+            if len(data) != step:
+                raise RequestRejected(400, "incomplete_body")
+            chunks.append(data)
+            size -= step
 
-        cl = self.headers.get("Content-Length")
-        if cl:
-            length = int(cl)
-            if length > 0:
-                return self.rfile.read(length)
-        return b""
+    def _read_request_body(self) -> bytes:
+        lengths = self.headers.get_all("Content-Length") or []
+        encodings = self.headers.get_all("Transfer-Encoding") or []
+        chunks: List[bytes] = []
+        if encodings:
+            if lengths or len(encodings) != 1 or encodings[0].strip().lower() != "chunked":
+                raise RequestRejected(400, "invalid_transfer_encoding")
+            total = 0
+            while True:
+                size_text = self.rfile.readline(1025).split(b";", 1)[0].strip()
+                if not re.fullmatch(rb"[0-9A-Fa-f]{1,16}", size_text):
+                    raise RequestRejected(400, "invalid_chunk")
+                chunk_size = int(size_text, 16)
+                if chunk_size == 0:
+                    # Trailers are dropped. The connection closes after this request.
+                    for _ in range(100):
+                        if self.rfile.readline(8193) in (b"\r\n", b"\n", b""):
+                            return b"".join(chunks)
+                    raise RequestRejected(400, "invalid_trailers")
+                total += chunk_size
+                if total > MAX_BODY_BYTES:
+                    raise RequestRejected(413, "body_too_large")
+                self._read_exact(chunk_size, chunks)
+                if self.rfile.readline(3) not in (b"\r\n", b"\n"):
+                    raise RequestRejected(400, "invalid_chunk")
+        if not lengths:
+            return b""
+        if len(set(lengths)) != 1 or not re.fullmatch(r"[0-9]{1,16}", lengths[0].strip()):
+            raise RequestRejected(400, "invalid_content_length")
+        length = int(lengths[0])
+        if length > MAX_BODY_BYTES:
+            raise RequestRejected(413, "body_too_large")
+        self._read_exact(length, chunks)
+        return b"".join(chunks)
 
     def _handle(self, method: str) -> None:
+        # One request per connection: an unread body can never be parsed as the next request.
+        self.close_connection = True
+        self._reserved = 0
+        try:
+            self._forward(method)
+        except RequestRejected as exc:
+            self._send_json(exc.status, {"error": exc.error})
+        finally:
+            self.server.release_buffer(self._reserved)  # type: ignore[attr-defined]
+
+    def _forward(self, method: str) -> None:
         server: ProxyServer = self.server  # type: ignore[assignment]
 
-        parsed = urllib.parse.urlsplit(self.path)
+        try:
+            parsed = urllib.parse.urlsplit(self.path)
+            query_params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        except ValueError:
+            raise RequestRejected(400, "invalid_url") from None
         raw_path = parsed.path
-        query_params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
 
         client_token, filtered_query = self._extract_client_token(query_params)
-        if not client_token or not hmac.compare_digest(client_token, server.cap_token):
+        # Bytes, because compare_digest raises on a str with non-ASCII characters.
+        if not client_token or not hmac.compare_digest(
+            client_token.encode("utf-8", "replace"), server.cap_token.encode("utf-8")
+        ):
             self._send_json(401, {"error": "unauthorized"})
             return
 
@@ -465,7 +568,7 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
 
         # Default-deny route allowlist
         allowed = any(
-            m == method and pattern.match(sub_path)
+            m == method and pattern.fullmatch(sub_path)
             for m, pattern in spec.allowed_routes
         )
         if not allowed:
@@ -499,7 +602,7 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         conn_tokens = {t.strip().lower() for t in conn_hdr.split(",") if t.strip()}
         for k, v in self.headers.items():
             kl = k.lower()
-            if kl in HOP_BY_HOP_HEADERS or kl in STRIP_CLIENT_AUTH_HEADERS or kl in conn_tokens:
+            if is_stripped_header(k) or kl in conn_tokens:
                 continue
             if kl in ("content-length", spec.auth_header.lower()):
                 continue
@@ -515,6 +618,7 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         fwd_headers["Connection"] = "close"
 
         conn: Optional[http.client.HTTPConnection] = None
+        answered = False
         try:
             if use_tls:
                 conn = http.client.HTTPSConnection(
@@ -533,7 +637,9 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
             conn.request(method, upstream_path, body=body, headers=fwd_headers)
             resp = conn.getresponse()
 
-            self.send_response(resp.status, resp.reason)
+            answered = True
+            # Without the proxy's own Server and Date headers: the upstream sends them.
+            self.send_response_only(resp.status, resp.reason)
             resp_conn_hdr = resp.getheader("Connection", "")
             resp_conn_tokens = {
                 t.strip().lower() for t in resp_conn_hdr.split(",") if t.strip()
@@ -547,14 +653,15 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
                     has_content_length = True
                 self.send_header(k, v)
 
-            use_chunked = not has_content_length
+            has_body = method != "HEAD" and resp.status not in (204, 304)
+            use_chunked = has_body and not has_content_length
             if use_chunked:
                 self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Connection", "close")
             self.end_headers()
 
             # Stream response immediately (critical for SSE token streaming)
-            while True:
+            while has_body:
                 chunk = resp.read1(8192) if hasattr(resp, "read1") else resp.read(8192)
                 if not chunk:
                     break
@@ -573,6 +680,10 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         except BrokenPipeError:
             pass
         except Exception as exc:
+            if answered:
+                # Closing without the last chunk tells the client that the answer is incomplete.
+                # A second status line here would become part of the first answer's body.
+                return
             try:
                 # Not str(exc): http.client puts an invalid header value, the key, in its message.
                 self._send_json(502, {"error": "upstream_error", "detail": type(exc).__name__})
@@ -584,7 +695,6 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
                     conn.close()
                 except Exception:
                     pass
-            self.close_connection = True
 
     def do_GET(self) -> None:
         self._handle("GET")
@@ -748,7 +858,7 @@ def main() -> int:
 
     if args.ready_file:
         tmp_path = f"{args.ready_file}.tmp.{os.getpid()}"
-        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(
                 {

@@ -108,7 +108,9 @@ cmd_keys() {
 
 cmd_vm_name() {
   local dir_path="$1"
-  python3 - "$dir_path" <<'PY'
+  # -I everywhere: plain `python3 -` imports modules from the current folder, which is the untrusted
+  # project. A file named hashlib.py there would run on the Mac.
+  python3 -I - "$dir_path" <<'PY'
 import hashlib, os, re, sys
 p = os.path.realpath(sys.argv[1])
 base = os.path.basename(p).lower()
@@ -122,34 +124,7 @@ PY
 }
 
 cmd_git_fingerprint() {
-  local dir_path="$1"
-  if [[ ! -d "$dir_path/.git" ]]; then
-    return 0
-  fi
-  python3 - "$dir_path/.git" <<'PY'
-import hashlib, os, sys
-git_dir = sys.argv[1]
-entries = []
-cfg = os.path.join(git_dir, "config")
-if os.path.isfile(cfg):
-    with open(cfg, "rb") as f:
-        entries.append(("config", hashlib.sha256(f.read()).hexdigest()))
-hooks_dir = os.path.join(git_dir, "hooks")
-if os.path.isdir(hooks_dir):
-    for root, _, files in os.walk(hooks_dir):
-        for fn in sorted(files):
-            if fn.endswith(".sample"):
-                continue
-            full = os.path.join(root, fn)
-            rel = os.path.relpath(full, git_dir)
-            try:
-                with open(full, "rb") as f:
-                    entries.append((rel, hashlib.sha256(f.read()).hexdigest()))
-            except OSError:
-                entries.append((rel, "UNREADABLE"))
-for rel, digest in sorted(entries):
-    print(f"{digest}  {rel}")
-PY
+  python3 -I "$SCRIPT_DIR/ai-vault-git-fingerprint.py" "$1"
 }
 
 cmd_rsync_path() {
@@ -365,7 +340,7 @@ ai-sandbox helper CLI (part of ai-vault)
 Subcommands:
   keys <list|set|rm> [provider]   Manage macOS Keychain API keys for ai-proxy
   vm-name <dir>                   Compute per-project Lima VM instance name
-  git-fingerprint <dir>           Compute SHA-256 fingerprint of .git/config & .git/hooks
+  git-fingerprint <dir>           Fingerprint Git config, hooks and pointers in a project
   init-base                       Create golden 'vault-base' VM with Rosetta & OpenCode v2
   upgrade                         Upgrade OpenCode v2 in vault-base and rebuild ai-ephemeral
   ls                              List all VMs inside the encrypted AI Vault

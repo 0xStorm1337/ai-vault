@@ -17,11 +17,12 @@ zsh -n "$REPO_ROOT/shell/ai-sandbox.zsh" && pass "shell/ai-sandbox.zsh syntax" |
 bash -n "$REPO_ROOT/bin/ai-sandbox" && pass "bin/ai-sandbox syntax" || fail "bin/ai-sandbox syntax"
 bash -n "$REPO_ROOT/install.sh" && pass "install.sh syntax" || fail "install.sh syntax"
 python3 -m py_compile "$REPO_ROOT/bin/ai-proxy" && pass "bin/ai-proxy Python compile" || fail "bin/ai-proxy Python compile"
+python3 -m py_compile "$REPO_ROOT/bin/ai-vault-git-fingerprint.py" && pass "Git check Python compile" || fail "Git check Python compile"
 python3 -m py_compile "$REPO_ROOT/bin/ai-vault-stage.py" && pass "stage helper Python compile" || fail "stage helper Python compile"
 jq empty "$REPO_ROOT/iterm2/ai-sandbox.json" && pass "iterm2/ai-sandbox.json valid JSON" || fail "iterm2/ai-sandbox.json valid JSON"
 
 python3 "$REPO_ROOT/tests/verify-rsync.py" && pass "rsync version boundaries" || fail "rsync version boundaries"
-for check in lazy-rsync tmp-return copy pull excludes rebind golden oc macos; do
+for check in host-guard lazy-rsync tmp-return copy pull excludes rebind golden oc macos; do
   zsh "$REPO_ROOT/tests/verify-$check.zsh" && pass "$check regression" || fail "$check regression"
 done
 zsh "$REPO_ROOT/tests/verify-network.zsh" && pass "network regression" || fail "network regression"
@@ -144,6 +145,7 @@ finally:
     if os.path.exists(ready_path):
         os.unlink(ready_path)
 PY
+python3 "$REPO_ROOT/tests/verify-proxy-limits.py" && pass "ai-proxy against a hostile guest" || fail "ai-proxy against a hostile guest"
 python3 "$REPO_ROOT/tests/verify-services.py" && pass "GitHub and custom services: opt-in, default-deny" || fail "GitHub and custom services"
 zsh "$REPO_ROOT/tests/verify-services.zsh" && pass "vault --github/--service session wiring" || fail "vault --github/--service session wiring"
 

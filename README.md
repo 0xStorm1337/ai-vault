@@ -120,17 +120,17 @@ Need a quick, disposable sandbox that vanishes as soon as you quit?
 | :--- | :--- |
 | `ai-tmp` | Pure research microVM with **zero access** to Mac files, deleted on exit |
 | `ai-tmp .` | Live-mount **only** your current folder at `/workspace`, deleted on exit |
-| `ai-tmp --copy` | Work on an isolated copy of your folder and show a diff on exit |
+| `ai-tmp --copy` | Work on an isolated copy of your folder, without the files listed by `vault-copy-excludes`, and show a diff on exit |
 | `ai-tmp --copy --apply` | Same, and automatically copy safe changes back to your Mac on exit |
 | `ai-tmp shell` | Drop into `bash` instead of OpenCode |
 
-When returning files from `ai-tmp --copy`, devices, special files (FIFOs/sockets), and `.git` entries (any letter case) are always skipped. If `--apply` hits an error, your edited copy is kept and its path is printed so nothing is lost.
+When returning files from `ai-tmp --copy`, devices, special files (FIFOs/sockets), and `.git` entries (any letter case) are always skipped. If `--apply` hits an error, your edited copy is kept and its path is printed so nothing is lost. Files on the exclusion list (`config/copy-excludes` and `.vaultignore`) are never applied; if the agent created some, the copy is kept too.
 
 ---
 
 ## Copy Mode for Untrusted Repos (`--copy` + `vault-pull`)
 
-Live mounts let you edit files in your Mac IDE while the agent works (and `ai-vault` warns you if `.git/config` or `.git/hooks` changed). For untrusted repos—or whenever you want **zero host mounts**—use **Copy Mode**:
+Live mounts let you edit files in your Mac IDE while the agent works (and `ai-vault` warns you at the end if a file changed that can make Git run a program on your Mac). For untrusted repos—or whenever you want **zero host mounts**—use **Copy Mode**:
 
 ```bash
 oc --copy                           # Copy project into VM once; later runs keep guest edits
@@ -144,7 +144,7 @@ vault-pull --apply --delete <dir>   # Same, plus apply deletions listed in the p
 - **No accidental switch to live mount:** Once a VM is in copy mode, plain `vault` refuses to mount your Mac folder. Run `vault --rebind` explicitly if you want to switch to a live mount.
 - **Explicit refresh with backup:** To start fresh from your Mac's files, run `vault --refresh-copy` and type `REPLACE`. The old guest workspace is archived to `/workspace-backup.XXXXXX/workspace` first.
 - **Review before applying (works offline):** `vault-pull` saves a frozen snapshot (`files/` + `receipt.json`) and checks that your Mac folder hasn't changed since the copy or last apply. `vault-pull --apply <stage-dir>` verifies the snapshot wasn't altered after preview, applies it without touching the VM, and updates the host baseline.
-- **Automatic exclusions:** Common secrets and build folders (`.env*`, `.ssh/`, `.aws/`, `.git/config`, `.git/hooks/`, `*.p8`, `*.p12`, `node_modules/`, `/build/`, `/dist/`, `/DerivedData/`, `.DS_Store`, `xcuserdata/`, etc.) are skipped automatically via `config/copy-excludes`.
+- **Automatic exclusions:** Common secrets and build folders (`.env*`, `.ssh/`, `.aws/`, `.kube/`, `.gnupg/`, `*.tfstate`, `.git/config`, `.git/hooks/`, `*.p8`, `*.p12`, `node_modules/`, `/build/`, `/dist/`, `/DerivedData/`, `.DS_Store`, `xcuserdata/`, etc.) are skipped automatically via `config/copy-excludes`.
   - Run `vault-copy-excludes` to see exactly what will be skipped.
   - Add project-specific exclusion patterns in a `.vaultignore` file (plain patterns only—no symlinks or rsync filter directives like `!`, `+ `, or `- `). `.vaultignore` and `.git` are never pulled back from the VM.
   - These are filename rules, not secret scanners—always check your repo before copying.
@@ -279,6 +279,10 @@ vault-rm --os macos                         # Delete this project's macOS VM
 - **Host loopback blocked (Lima 2.3+):** All Vault VMs enforce `networkOpts.hostLoopback: false` (VZ without `user-v2`), so guests cannot reach services bound to `127.0.0.1` on your Mac via `host.lima.internal`. Existing stopped VMs are upgraded automatically; running legacy VMs must be stopped once with `vault-stop`. *(Note: this does not block your Mac's LAN IP or other devices on your local network. `ai-proxy` keeps working over its SSH reverse tunnel.)*
 - **Upstream `rsync` 3.5.2+ required:** Copy and pull commands automatically prefer `/opt/homebrew/bin/rsync` (override via `AI_VAULT_RSYNC`) and reject macOS `openrsync` or older versions. Update with `brew upgrade rsync` (and run `unset AI_VAULT_RSYNC` if you had an older path cached).
 - **Verified shutdown:** `vault-stop --all` confirms every VM actually stopped, and `vault-lock` refuses to eject `/Volumes/AIVault` if any VM fails to shut down.
+
+- **Live mounts are for code you trust:** The Git check runs when your session ends. It cannot stop your editor or shell prompt from running Git during the session, and the VM keeps running afterwards, so a background process can still write to the folder. Run `vault-stop` before you rely on the check, and use `--copy` for untrusted repos.
+- **Refused folders:** `/`, your home folder and everything above it, `~/Library`, credential folders such as `~/.ssh`, `~/.aws` and `~/.gnupg`, and the vault itself. Your `ai-vault` installation can only be used with `--copy`, because your shell runs its code.
+- **Proxy limits:** Request bodies over 64 MB, malformed requests and more than 64 connections at once are refused.
 
 For the full threat model, trust zones, and route allowlists, see [docs/architecture.md](docs/architecture.md).
 

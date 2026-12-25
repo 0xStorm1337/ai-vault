@@ -72,7 +72,7 @@ source \"${REPO_ROOT}/shell/ai-sandbox.zsh\"
 ${END_MARK}"
 
 if grep -Fq "$START_MARK" "$ZSHRC"; then
-  python3 - "$ZSHRC" "$START_MARK" "$END_MARK" "$SOURCE_BLOCK" <<'PY'
+  python3 -I - "$ZSHRC" "$START_MARK" "$END_MARK" "$SOURCE_BLOCK" <<'PY'
 import sys
 path, start, end, block = sys.argv[1:5]
 txt = open(path, "r", encoding="utf-8").read()

@@ -23,7 +23,7 @@ Without a proxy, any raw `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` placed inside a 
 With `ai-proxy`:
 - Raw keys are loaded directly from macOS Keychain on the host and **never enter the guest**.
 - Each session generates a fresh 256-bit capability token (`ai_cap_<hex>`), verified in constant time (`hmac.compare_digest`). Exfiltrating the capability token off-host is useless.
-- **Default-deny route allowlist** (all other methods/paths return `403`, path traversal sequences are rejected):
+- **Default-deny route allowlist** (all other methods/paths return `403`; path traversal, double encoding and encoded control characters are rejected):
 
 | Prefix | Pinned Upstream | Injected Header | Allowed Routes |
 | :--- | :--- | :--- | :--- |
@@ -46,13 +46,15 @@ The keys are held in a shell variable and passed to the background proxy through
 through process arguments, the environment or a file. A failing command stops the start; there is no fallback to
 Keychain. The guest cannot change the command, because it is part of the protected `services.json`.
 
+- Headers that some servers use to replace the method, path or host (`X-HTTP-Method-Override`, `X-Original-URL`, `X-Forwarded-*`, names with underscores) are dropped. Bodies are limited to 64 MB each and 256 MB per session, connections to 64.
+- **Known limit:** the capability token is visible in the process arguments of `limactl` and `container` while a session runs. On a Mac with several logged-in users, another user could read it and use the proxy until the session ends.
 - **Lima transport:** `ai-proxy` binds strictly to `127.0.0.1:<ephemeral-port>` and is exposed into the guest via a dedicated `ssh -R` reverse tunnel (`ControlMaster=no`) torn down in the zsh `always` block.
 - **Apple `container` transport:** `ai-proxy` binds to the `container` vmnet bridge (`192.168.64.1`, or `0.0.0.0` with strict `--allow-cidr 192.168.64.0/24` socket source-IP filtering when vmnet creates the bridge dynamically) + capability token auth.
 
 ### 2. Copy Mode vs. Live-Mount Mode (`.git` & Exclusions Protection)
-- **Live-mount (`vault` / `oc` / `ai-tmp .`):** Fast two-way sync with your Mac IDE. On entry, `ai-vault` snapshots SHA-256 digests of `.git/config` and `.git/hooks/*` and warns immediately on exit if either was modified—preventing silent hook injection before your next host `git push`. Switching a marked copy VM back to a live mount requires explicit `vault --rebind`.
+- **Live-mount (`vault` / `oc` / `ai-tmp .`):** Fast two-way sync with your Mac IDE. On entry and exit, `bin/ai-vault-git-fingerprint.py` records every file that can make host Git run a program: `config`, `config.worktree`, hooks, `core.hooksPath` and `include.path` targets inside the project, `commondir`/`gitdir` pointers, submodules, worktrees, nested and bare repositories, and a `.git` that did not exist before. A difference is reported with the file names. This detects changes, it does not prevent them: Git run by an editor or prompt during the session, or writes by a VM that is still running afterwards, are not covered. Switching a marked copy VM back to a live mount requires explicit `vault --rebind`.
 - **Copy mode (`vault --copy` / `oc --copy` / `ai-tmp --copy`):** Zero host mounts (`--mount-none`) using upstream `rsync >= 3.5.2`. Persistent VMs initialize `/workspace` once with `config/copy-excludes` + optional `.vaultignore` and track a host baseline + `.copy-generation`. `vault-pull` seals a private snapshot (`files/` + `receipt.json`, skipping devices, special files, `.vaultignore`, and `.git` in any ASCII case) for offline `vault-pull --apply [--delete] <stage>`.
-- **Host path & network guardrails:** Both `vault` and `ai-tmp` refuse to mount or copy `/`, `~`, `~/.ssh`, or any directory containing `services.json` (or when it has a hard link). Persistent VMs enforce Lima >= 2.3 with `networkOpts.hostLoopback: false` (VZ without `user-v2`) to block guest access to Mac `127.0.0.1` services.
+- **Host path & network guardrails:** Host-side Python runs with `-I`, so that files in the project are never imported as modules. Both `vault` and `ai-tmp` refuse to mount or copy `/`, `~` or any folder above it, `~/Library`, credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg` and others), the vault volume, or any directory containing `services.json` (or when it has a hard link). Persistent VMs enforce Lima >= 2.3 with `networkOpts.hostLoopback: false` (VZ without `user-v2`) to block guest access to Mac `127.0.0.1` services.
 
 ### 3. Per-Project VM Isolation & Socket Path Budget
 - Each project gets its own cloned Lima VM named `p-<slug>-<4-char-hash>` (Linux) or `m-<slug>-<4-char-hash>` (macOS, max 21 chars), cloned copy-on-write from a stopped golden template (`vault-base` with **Rosetta `x86_64`**, or `vault-base-macos`). Both golden template names are reserved.

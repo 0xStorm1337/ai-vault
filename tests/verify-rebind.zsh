@@ -3,9 +3,13 @@ set -eu
 source "${0:A:h:h}/shell/ai-sandbox.zsh"
 tmp=$(mktemp -d)
 tmp=${tmp:A}
-trap 'rm -rf "$tmp"' EXIT
+sandbox="$tmp"
+trap 'rm -rf "$sandbox"' EXIT
+volume="$tmp/volume"
+tmp="$tmp/project"  # Apart: the vault itself is refused as a project.
+mkdir "$volume" "$tmp"
 cd "$tmp"
-export AI_VAULT_VOL="$tmp" AI_VAULT_LIMA="$tmp/lima" AI_VAULT_MODE=project
+export AI_VAULT_VOL="$volume" AI_VAULT_LIMA="$volume/lima" AI_VAULT_MODE=project
 mkdir -p "$AI_VAULT_LIMA/linux-test"
 _iterm_set_profile() { :; }
 _ai_vault_copy_workspace() { :; }
