@@ -51,13 +51,42 @@ _iterm_set_profile() {
   fi
 }
 
-# Host isolation guardrail: refuse mounting or copying /, ~, or ~/.ssh
+# True if $2 is $1 or lies below it. -ef also matches paths typed in another letter case.
+_ai_vault_contains() {
+  local inner="${2:A}"
+  until [[ "$inner" -ef "$1" ]]; do
+    [[ "$inner" != / ]] || return 1
+    inner="${inner:h}"
+  done
+}
+
+# Host isolation guardrail: refuse /, ~ and everything above it, credential folders and the vault itself.
+# The third argument "live" adds the rules for a writable mount.
 _ai_vault_check_safe_dir() {
-  local dir="$1"
+  local dir="$1" private unsafe=0
   local label="${2:-AI sandbox}"
-  if [[ "$dir" == "/" || "$dir" == "${HOME:A}" || "$dir" == "${HOME:A}/.ssh" || "$dir" == "${HOME:A}/.ssh/"* ]]; then
-    echo "Refusing to expose $dir into $label (host isolation guardrail). cd into a project directory first." >&2
+  if [[ "$dir" == "/" ]] || _ai_vault_contains "$dir" "$HOME" || _ai_vault_contains "$dir" "$AI_VAULT_VOL" ||
+     [[ "$dir" -ef "$HOME/Library" ]]; then
+    unsafe=1
+  fi
+  for private in .ssh .aws .azure .gnupg .kube .docker .config/gcloud .config/gh .config/op Library/Keychains; do
+    if _ai_vault_contains "$HOME/$private" "$dir"; then unsafe=1; fi
+  done
+  if (( unsafe )); then
+    print -ru2 -- "Refusing to expose ${(V)dir} into $label (host isolation guardrail). cd into a project directory first."
     return 1
+  fi
+  if [[ "${3:-}" == live ]]; then
+    # Your shell loads this code on every start, so a guest that can edit it controls the Mac.
+    if _ai_vault_contains "$dir" "$AI_VAULT_HOME" || _ai_vault_contains "$AI_VAULT_HOME" "$dir"; then
+      echo "Refusing to live-mount the ai-vault installation into $label: your Mac runs this code. Use --copy." >&2
+      return 1
+    fi
+    # Mount options are written as path:option, so a colon could change what is mounted.
+    if [[ "$dir" == *[:[:cntrl:]]* ]]; then
+      print -ru2 -- "Refusing to mount ${(V)dir}: the path contains a colon or a control character. Rename it or use --copy."
+      return 1
+    fi
   fi
   # A guest must never be able to create or edit the service rules, not even in a session that does not
   # use them. -ef also matches a path typed in another letter case; (Nl+1) finds hard links.
@@ -70,6 +99,46 @@ _ai_vault_check_safe_dir() {
     echo "Refusing to expose the service rules to $label: $rules must be outside the project and have no hard links." >&2
     return 1
   fi
+}
+
+# Fingerprint the files that can make host Git run a program. A failure must never look like "no change".
+_ai_vault_git_state() {
+  "$AI_VAULT_HOME/bin/ai-sandbox" git-fingerprint "$1" || print -r -- "check-failed  \"$2: the Git check did not finish\""
+}
+
+# Activity log for vault-ui. It lives in the encrypted vault and never stops a session.
+# Sets REPLY to the log of the new session, or to nothing if it is not recorded.
+_ai_vault_activity_start() {
+  REPLY=""
+  [[ "${AI_VAULT_ACTIVITY:-on}" != off ]] || return 0
+  if [[ ! -d "$AI_VAULT_VOL" ]]; then
+    echo "Activity is not recorded for vault-ui: the vault is locked." >&2
+    return 0
+  fi
+  REPLY=$(python3 -I "$AI_VAULT_HOME/bin/ai_vault_activity.py" start --pid $$ "$@") ||
+    { REPLY=""; echo "Activity is not recorded for vault-ui." >&2; }
+  return 0
+}
+
+# $1 log, $2 action, then its options
+_ai_vault_activity() {
+  local log="$1" action="$2"
+  shift 2
+  [[ -z "$log" ]] || python3 -I "$AI_VAULT_HOME/bin/ai_vault_activity.py" "$action" "$log" "$@" || true
+}
+
+# $1 folder, $2 state before, $3 state after, $4 activity log
+_ai_vault_git_warn() {
+  [[ "$2" != "$3" ]] || return 0
+  local -a before=("${(@f)2}") after=("${(@f)3}") changed
+  changed=("${(@)after:|before}" "${(@)before:|after}")
+  changed=("${(@u)changed#*  }")
+  print -rl -- $changed | _ai_vault_activity "${4:-}" git
+  echo "" >&2
+  print -ru2 -- "WARNING: .git/config or .git/hooks changed inside ${(V)1} during this live-mount session!"
+  echo "These files can run programs on your Mac. Inspect them before you, your editor or your prompt runs git there:" >&2
+  print -rlu2 -- "  "${^changed[1,20]}
+  (( ${#changed} <= 20 )) || echo "  ... and $(( ${#changed} - 20 )) more" >&2
 }
 
 # Validate explicit VM names (<=23 chars keeps Lima socket path under macOS 104-byte limit)
@@ -108,9 +177,15 @@ _ai_proxy_build_env_pairs() {
   local port="$2"
   local cap_token="$3"
   local providers_csv="$4"
-  local -a pairs=()
+  local -a pairs=() opencode=()
   local prov
   for prov in ${(s:,:)providers_csv}; do
+    # OpenCode ignores most *_BASE_URL variables, so it also gets the addresses as configuration.
+    case "$prov" in
+      anthropic|openai|openrouter) opencode+=("$prov $prov/v1") ;;
+      gemini) opencode+=("google gemini/v1beta") ;;
+      ollama) opencode+=("ollama-cloud ollama/v1") ;;
+    esac
     case "$prov" in
       anthropic)
         pairs+=(
@@ -136,6 +211,12 @@ _ai_proxy_build_env_pairs() {
           "OPENROUTER_API_KEY=${cap_token}"
         )
         ;;
+      ollama)
+        pairs+=(
+          "OLLAMA_BASE_URL=http://${base_host}:${port}/ollama/v1"
+          "OLLAMA_API_KEY=${cap_token}"
+        )
+        ;;
       *)  # --github and --service
         pairs+=(
           "AI_VAULT_${${(U)prov}//-/_}_URL=http://${base_host}:${port}/${prov}"
@@ -144,6 +225,13 @@ _ai_proxy_build_env_pairs() {
         ;;
     esac
   done
+  if (( ${#opencode} )); then
+    local entry json=""
+    for entry in "${opencode[@]}"; do
+      json+=",\"${entry% *}\":{\"options\":{\"baseURL\":\"http://${base_host}:${port}/${entry#* }\"}}"
+    done
+    pairs+=("OPENCODE_CONFIG_CONTENT={\"provider\":{${json#,}}}")
+  fi
   printf '%s\n' "${pairs[@]}"
 }
 
@@ -213,7 +301,7 @@ _ai_vault_transfer_filters() {
   reply=(--exclude-from="$AI_VAULT_HOME/config/copy-excludes")
   [[ ! -L "$1/.vaultignore" ]] || { echo "Refusing symlink .vaultignore." >&2; return 1; }
   if [[ -f "$1/.vaultignore" ]]; then
-    python3 - "$1/.vaultignore" <<'PYIGNORE' || return 1
+    python3 -I - "$1/.vaultignore" <<'PYIGNORE' || return 1
 from pathlib import Path
 import sys
 for line in Path(sys.argv[1]).read_text().splitlines():
@@ -330,7 +418,7 @@ _ai_vault_copy_workspace() {
       -e "ssh -F \"$state/ssh.config\"" \
       "$source_dir/" "lima-${vm}:$workspace/" || return 1
     _ai_vault_check_host_base "$source_dir" "$baseline_pending" || return 1
-    python3 - "$baseline_pending" "$state/.copy-baseline" <<'PYBASE' || return 1
+    python3 -I - "$baseline_pending" "$state/.copy-baseline" <<'PYBASE' || return 1
 from pathlib import Path
 import shutil, sys
 source, target = map(Path, sys.argv[1:])
@@ -340,12 +428,12 @@ if target.exists():
     shutil.rmtree(target)
 source.rename(target)
 PYBASE
-    python3 "$AI_VAULT_HOME/bin/ai-vault-stage.py" rotate "$state" || return 1
+    python3 -I "$AI_VAULT_HOME/bin/ai-vault-stage.py" rotate "$state" || return 1
     if [[ $workspace != /workspace ]]; then print -r -- "$workspace" > "$state/.copy-workspace" || return 1; fi
     print -r -- "$source_dir" > "$marker" || return 1
   } always {
     if [[ -n "$baseline_pending" && -d "$baseline_pending" ]]; then
-      python3 - "$baseline_pending" <<'PYCLEAN'
+      python3 -I - "$baseline_pending" <<'PYCLEAN'
 import shutil, sys
 shutil.rmtree(sys.argv[1])
 PYCLEAN
@@ -437,7 +525,9 @@ EOF
   fi
   local target_dir="${PWD:A}"
   [[ -z "$custom_name" ]] || _ai_vault_validate_name "$custom_name" || return 1
-  _ai_vault_check_safe_dir "$target_dir" "AI Vault" || return 1
+  local access=live
+  (( ! copy_mode )) || access=copy
+  _ai_vault_check_safe_dir "$target_dir" "AI Vault" "$access" || return 1
   # Get the service keys here, once: a password manager may need the terminal to ask for a password.
   local service_keys='{}'
   if (( ${#proxy_args} )); then
@@ -486,6 +576,10 @@ EOF
   # Check VM status & desired mount configuration
   local vm_status current_mount desired_mount
   vm_status=$(LIMA_HOME="$AI_VAULT_LIMA" limactl list -f '{{.Status}}' "$vm_name" 2>/dev/null)
+  if [[ "$vm_status" == Broken ]]; then
+    echo "VM '$vm_name' is broken: it no longer answers. Press Repair next to it in the ai-vault app, or run: vault-repair $vm_name" >&2
+    return 1
+  fi
   local workspace config
   config=$(LIMA_HOME="$AI_VAULT_LIMA" limactl list --json "$vm_name") || return 1
   workspace=$(_ai_vault_workspace "$vm_name" "$os" "$config") || return 1
@@ -534,11 +628,14 @@ EOF
     _ai_vault_copy_workspace "$vm_name" "$target_dir" "$refresh_copy" "$workspace" || return 1
   fi
 
-  # Snapshot .git/config & .git/hooks before live-mount session
+  local REPLY activity=""
+  _ai_vault_activity_start --where vault --vm "$vm_name" --os "$os" --mode "$access" --dir "$target_dir" \
+    --proxy "$use_proxy" -- "$@"
+  activity="$REPLY"
+
+  # Snapshot Git control files before a live-mount session, also when there is no repository yet.
   local git_fp_before=""
-  if (( ! copy_mode )) && [[ -d "$target_dir/.git" ]]; then
-    git_fp_before="$("$AI_VAULT_HOME/bin/ai-sandbox" git-fingerprint "$target_dir")"
-  fi
+  if (( ! copy_mode )); then git_fp_before="$(_ai_vault_git_state "$target_dir" before)"; fi
 
   # Start host-side credential-injecting reverse proxy + SSH reverse tunnel
   local proxy_pid="" tunnel_pid="" ready_file=""
@@ -546,11 +643,11 @@ EOF
   if (( use_proxy )); then
     local cap_token
     cap_token="ai_cap_$(openssl rand -hex 24)"
-    ready_file="$(mktemp "${TMPDIR:-/tmp}/ai-proxy.XXXXXX")"
-    rm -f "$ready_file"
+    # A private folder: nobody else can create the file first and point the session at another port.
+    ready_file="$(mktemp -d "${TMPDIR:-/tmp}/ai-proxy.XXXXXX")/ready" || return 1
     # `print` is a builtin, so the keys never appear in process arguments or the environment.
     print -r -- "$service_keys" | AI_PROXY_CAP_TOKEN="$cap_token" "$AI_VAULT_HOME/bin/ai-proxy" --keys-stdin \
-      --bind 127.0.0.1 --port 0 --ready-file "$ready_file" "${proxy_args[@]}" >/dev/null 2>&1 &
+      --stop-with-pid $$ --bind 127.0.0.1 --port 0 --ready-file "$ready_file" --activity-file "$activity" "${proxy_args[@]}" >/dev/null 2>&1 &
     proxy_pid=$!
     service_keys=""
 
@@ -595,7 +692,8 @@ EOF
     else
       echo "The proxy for --github/--service did not start." >&2
     fi
-    rm -f "$ready_file"
+    rm -rf "${ready_file:h}"
+    _ai_vault_activity "$activity" end --status 1
     return 1
   fi
 
@@ -603,6 +701,13 @@ EOF
   local prev_profile="${ITERM_PROFILE:-Default}"
   {
     _iterm_set_profile "AI Vault"
+    # The background server of OpenCode outlives a session and would keep its old address and token.
+    if (( ${#guest_env_args} )) && [[ ${1:-} == opencode && " $* " != *" --standalone "* && " $* " != *" --server"* ]]; then
+      case "${2:-}" in
+        run|mini) set -- opencode "$2" --standalone "${@:3}" ;;
+        ''|-*|.|/*) set -- opencode --standalone "${@:2}" ;;
+      esac
+    fi
     if [[ $os == macos ]]; then
       if (( $# )); then set -- zsh -lc 'exec "$@"' _ "$@"; else set -- zsh -l; fi
     fi
@@ -618,23 +723,19 @@ EOF
       LIMA_HOME="$AI_VAULT_LIMA" limactl shell --workdir "$workdir" "$vm_name" "$@"
     fi
   } always {
+    local session_status=$?
     _iterm_set_profile "$prev_profile"
     [[ -n "$tunnel_pid" ]] && kill "$tunnel_pid" 2>/dev/null || true
     [[ -n "$proxy_pid" ]]  && kill "$proxy_pid" 2>/dev/null || true
-    [[ -n "$ready_file" ]] && rm -f "$ready_file" 2>/dev/null || true
+    [[ -n "$ready_file" ]] && rm -rf "${ready_file:h}" 2>/dev/null || true
 
     if (( copy_mode )); then
       echo ""
       echo "Copy-mode session ended ($vm_name:$workspace). Run 'vault-pull${pull_os}' to inspect & pull changes (excluding .git/)."
-    elif [[ -n "$git_fp_before" ]]; then
-      local git_fp_after
-      git_fp_after="$("$AI_VAULT_HOME/bin/ai-sandbox" git-fingerprint "$target_dir")"
-      if [[ "$git_fp_before" != "$git_fp_after" ]]; then
-        echo "" >&2
-        echo "WARNING: .git/config or .git/hooks changed inside $target_dir during this live-mount session!" >&2
-        echo "Inspect .git/config and .git/hooks before running git commands on your Mac host." >&2
-      fi
+    else
+      _ai_vault_git_warn "$target_dir" "$git_fp_before" "$(_ai_vault_git_state "$target_dir" after)" "$activity"
     fi
+    _ai_vault_activity "$activity" end --status "$session_status"
   }
 }
 
@@ -693,7 +794,7 @@ vault-pull() {
   if (( apply )); then
     [[ -n "$dest_dir" ]] || { echo "--apply requires the reviewed staging directory." >&2; return 1; }
     local copy_state
-    copy_state=$(python3 "$AI_VAULT_HOME/bin/ai-vault-stage.py" check "$dest_dir" "$target_dir") || return 1
+    copy_state=$(python3 -I "$AI_VAULT_HOME/bin/ai-vault-stage.py" check "$dest_dir" "$target_dir") || return 1
     local -a delete_args=()
     (( ! delete_files )) || delete_args=(--delete)
     if _ai_vault_check_host_base "$target_dir" "$copy_state/.copy-baseline"; then
@@ -713,7 +814,7 @@ vault-pull() {
       echo "Baseline still differs. Retry this stage with the SAME flags as the first apply; generation unchanged." >&2
       return 1
     }
-    python3 "$AI_VAULT_HOME/bin/ai-vault-stage.py" rotate "$copy_state" || return 1
+    python3 -I "$AI_VAULT_HOME/bin/ai-vault-stage.py" rotate "$copy_state" || return 1
     echo "Applied the staged copy. Review with git status and git diff."
     echo "Staging retained; remove after review: rm -r -- ${(q)${dest_dir:A}}"
     return 0
@@ -753,7 +854,10 @@ vault-pull() {
     echo "Unsealed snapshot retained for manual merge: $pull_dir/files. No receipt created; automatic apply refused." >&2
     return 1
   }
-  python3 "$AI_VAULT_HOME/bin/ai-vault-stage.py" seal "$pull_dir" "$target_dir" "$AI_VAULT_LIMA/$vm_name" || return 1
+  python3 -I "$AI_VAULT_HOME/bin/ai-vault-stage.py" seal "$pull_dir" "$target_dir" "$AI_VAULT_LIMA/$vm_name" || return 1
+  local REPLY
+  _ai_vault_activity_start --where pull --vm "$vm_name" --os "$os" --mode copy --dir "$target_dir" -- vault-pull
+  _ai_vault_activity "$REPLY" end --itemized < "$pull_dir/preview.txt"
   echo "=== Changes in this staged copy ==="
   cat "$pull_dir/preview.txt"
   echo "Deletion lines above are preview only. Plain --apply keeps host-only files; add --delete explicitly to remove them."
@@ -764,6 +868,11 @@ vault-pull() {
 # List all VMs inside the encrypted Vault
 vault-ls() {
   "$AI_VAULT_HOME/bin/ai-sandbox" ls
+}
+
+# Open the dashboard: which agent did what, and when
+vault-ui() {
+  "$AI_VAULT_HOME/bin/ai-sandbox" ui "$@"
 }
 
 # Stop a project VM, named VM, or --all
@@ -798,6 +907,7 @@ vault-stop() {
         failed=1
       elif [[ "$st" != Stopped ]]; then
         echo "VM $name has status '$st'; expected Stopped." >&2
+        [[ "$st" != Broken ]] || echo "Run: vault-repair $name" >&2
         failed=1
       fi
     done
@@ -843,6 +953,25 @@ vault-rm() {
 }
 
 # Stop ALL running Vault VMs and immediately re-lock/encrypt the volume
+# Lima calls a VM Broken when its host process is gone or no longer answers, for example after
+# the vault volume was ejected by force. A normal stop cannot reach it. Its disk is kept.
+vault-repair() {
+  local name="${1:-}" names st
+  if (( $# != 1 )) || [[ -z $name || $name == -* ]]; then
+    echo "Usage: vault-repair <vm>" >&2
+    return 1
+  fi
+  [[ -d "$AI_VAULT_VOL" ]] || { echo "AI Vault is locked." >&2; return 1; }
+  names=$(LIMA_HOME="$AI_VAULT_LIMA" limactl list -q) || return 1
+  (( ${${(f)names}[(Ie)$name]} )) || { echo "VM $name does not exist." >&2; return 1; }
+  st=$(LIMA_HOME="$AI_VAULT_LIMA" limactl list -f '{{.Status}}' "$name") || return 1
+  [[ "$st" == Broken ]] || { echo "VM $name is $st, not Broken. Nothing was changed." >&2; return 1; }
+  LIMA_HOME="$AI_VAULT_LIMA" limactl stop --force "$name" || return 1
+  st=$(LIMA_HOME="$AI_VAULT_LIMA" limactl list -f '{{.Status}}' "$name") || return 1
+  [[ "$st" == Stopped ]] || { echo "VM $name still has status '$st'." >&2; return 1; }
+  echo "VM $name is stopped. It starts again with the next session."
+}
+
 vault-lock() {
   if [[ -d "$AI_VAULT_VOL" ]]; then
     vault-stop --all || return 1
@@ -869,13 +998,13 @@ ai-keys()         { "$AI_VAULT_HOME/bin/ai-sandbox" keys "$@"; }
 # Usage:
 #   ai-tmp              -> pure research (ZERO Mac files), deleted on exit
 #   ai-tmp .            -> live-mounts ONLY $PWD at /workspace, deleted on exit
-#   ai-tmp --copy       -> copies $PWD into isolated staging dir (no .git/hooks), diff on exit
+#   ai-tmp --copy       -> copies $PWD without excluded files (secrets, .git/hooks), diff on exit
 #   ai-tmp shell        -> drops into bash instead of opencode
 #   ai-tmp . shell      -> live-mounts $PWD and drops into bash
 #   ai-tmp --no-proxy   -> skip host-side credential proxy
 ai-tmp() {
   local live_mount=0 copy_mode=0 apply_copy=0 use_proxy=1
-  local -a mount_args=()
+  local -a mount_args=() copy_filters=()
   local -a cmd=("opencode")
 
   while (( $# > 0 )); do
@@ -891,7 +1020,7 @@ Usage: ai-tmp [.|--copy] [--apply] [--no-proxy] [shell] [args...]
 
   ai-tmp              Pure research microVM (zero host files, OpenCode v2)
   ai-tmp .            Live-mount ONLY $PWD at /workspace
-  ai-tmp --copy       Copy $PWD to an isolated temp dir (strips .git/hooks), diff on exit
+  ai-tmp --copy       Copy $PWD to a temp dir without the files in vault-copy-excludes, diff on exit
   ai-tmp shell        Drop into bash instead of OpenCode
 EOF
         return 0
@@ -909,18 +1038,25 @@ EOF
   fi
 
   if (( live_mount )); then
-    _ai_vault_check_safe_dir "$target_dir" "ai-tmp" || return 1
+    _ai_vault_check_safe_dir "$target_dir" "ai-tmp" live || return 1
     mount_args=(-v "$target_dir:/workspace" -w /workspace)
-    if [[ -d "$target_dir/.git" ]]; then
-      git_fp_before="$("$AI_VAULT_HOME/bin/ai-sandbox" git-fingerprint "$target_dir")"
-    fi
+    git_fp_before="$(_ai_vault_git_state "$target_dir" before)"
   elif (( copy_mode )); then
     _ai_vault_check_safe_dir "$target_dir" "ai-tmp" || return 1
     AI_VAULT_RSYNC="${AI_VAULT_RSYNC:-}" "$AI_VAULT_HOME/bin/ai-sandbox" check-rsync || return 1
+    local -a reply
+    _ai_vault_transfer_filters "$target_dir" || return 1
+    copy_filters=("${reply[@]}")
     stage_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-tmp-copy.XXXXXX")" || return 1
-    _ai_vault_rsync -a --exclude='.git/hooks/' "$target_dir/" "$stage_dir/" || { rm -rf "$stage_dir"; return 1; }
+    _ai_vault_rsync -a "${copy_filters[@]}" "$target_dir/" "$stage_dir/" || { rm -rf "$stage_dir"; return 1; }
     mount_args=(-v "$stage_dir:/workspace" -w /workspace)
   fi
+
+  local REPLY activity="" access=none
+  (( ! live_mount )) || access=live
+  (( ! copy_mode )) || access=copy
+  _ai_vault_activity_start --where tmp --mode "$access" --dir "$target_dir" --proxy "$use_proxy" -- "${cmd[@]}" "$@"
+  activity="$REPLY"
 
   # Start host-side credential-injecting reverse proxy (CIDR-restricted to container vmnet subnet)
   local proxy_pid="" ready_file=""
@@ -929,13 +1065,12 @@ EOF
     local bridge_ip bridge_subnet cap_token
     read -r bridge_ip bridge_subnet < <("$AI_VAULT_HOME/bin/ai-sandbox" container-net)
     cap_token="ai_cap_$(openssl rand -hex 24)"
-    ready_file="$(mktemp "${TMPDIR:-/tmp}/ai-proxy-tmp.XXXXXX")"
-    rm -f "$ready_file"
+    ready_file="$(mktemp -d "${TMPDIR:-/tmp}/ai-proxy-tmp.XXXXXX")/ready" || return 1
 
     AI_PROXY_CAP_TOKEN="$cap_token" "$AI_VAULT_HOME/bin/ai-proxy" \
-      --bind "$bridge_ip" --port 0 \
+      --stop-with-pid $$ --bind "$bridge_ip" --port 0 \
       --allow-cidr "$bridge_subnet" --fallback-bind-any \
-      --ready-file "$ready_file" >/dev/null 2>&1 &
+      --ready-file "$ready_file" --activity-file "$activity" >/dev/null 2>&1 &
     proxy_pid=$!
 
     if _ai_proxy_wait_ready "$ready_file" "$proxy_pid"; then
@@ -962,35 +1097,42 @@ EOF
   local run_status=0 prev_profile="${ITERM_PROFILE:-Default}"
   {
     _iterm_set_profile "AI Ephemeral"
-    container run --rm "${tty_args[@]}" --cpus "$AI_TMP_CPUS" --memory "$AI_TMP_MEMORY" \
+    # no-aaaa: the container network has no IPv6 route, and its DNS relay fails on long IPv6 answers.
+    container run --rm "${tty_args[@]}" --cpus "$AI_TMP_CPUS" --memory "$AI_TMP_MEMORY" --dns-option no-aaaa \
       "${mount_args[@]}" "${env_args[@]}" \
       ai-ephemeral "${cmd[@]}" "$@" || run_status=$?
   } always {
     _iterm_set_profile "$prev_profile"
     [[ -n "$proxy_pid" ]]  && kill "$proxy_pid" 2>/dev/null || true
-    [[ -n "$ready_file" ]] && rm -f "$ready_file" 2>/dev/null || true
+    [[ -n "$ready_file" ]] && rm -rf "${ready_file:h}" 2>/dev/null || true
 
-    if [[ -n "$git_fp_before" ]]; then
-      local git_fp_after
-      git_fp_after="$("$AI_VAULT_HOME/bin/ai-sandbox" git-fingerprint "$target_dir")"
-      if [[ "$git_fp_before" != "$git_fp_after" ]]; then
-        echo "" >&2
-        echo "WARNING: .git/config or .git/hooks changed inside $target_dir during this live-mount session!" >&2
-        echo "Inspect .git/config and .git/hooks before running git commands on your Mac host." >&2
-      fi
+    if (( live_mount )); then
+      _ai_vault_git_warn "$target_dir" "$git_fp_before" "$(_ai_vault_git_state "$target_dir" after)" "$activity"
     fi
 
+    local delta="" extra=""
     if [[ -n "$stage_dir" && -d "$stage_dir" ]]; then
-      local diff_out
-      local -a return_args=(-ac --safe-links --no-specials --no-devices
-        --exclude='.git' --exclude='.[gG][iI][tT]' "$stage_dir/" "$target_dir/")
-      diff_out="$(diff -rq --exclude='.git' --exclude='.[gG][iI][tT]' "$target_dir" "$stage_dir" 2>/dev/null || true)"
-      if [[ -z "$diff_out" ]]; then
+      # Names and links in the copy come from the guest. rsync escapes control characters and does not
+      # follow links; `diff` does neither, so a file name could send commands to the terminal.
+      local -a git_filters=(--safe-links --no-specials --no-devices --exclude='.git' --exclude='.[gG][iI][tT]')
+      local -a return_args=(-ac "${git_filters[@]}" --exclude='/.vaultignore' "${copy_filters[@]}" "$stage_dir/" "$target_dir/")
+      if ! delta="$(_ai_vault_content_delta --delete "${return_args[@]:1}")" ||
+         ! extra="$(_ai_vault_content_delta "${git_filters[@]}" "$stage_dir/" "$target_dir/")"; then
+        (( run_status )) || run_status=1
+        print -ru2 -- "Could not compare the copy with $target_dir. The edited copy is kept at: $stage_dir"
+      elif [[ -z "$delta$extra" ]]; then
         rm -rf "$stage_dir"
       elif (( apply_copy )); then
-        if _ai_vault_rsync "${return_args[@]}"; then
-          rm -rf "$stage_dir"
+        if _ai_vault_rsync "${return_args[@]}" &&
+           extra="$(_ai_vault_content_delta "${git_filters[@]}" "$stage_dir/" "$target_dir/")"; then
           echo "Applied non-.git changes from ephemeral copy into $target_dir."
+          if [[ -z "$extra" ]]; then
+            rm -rf "$stage_dir"
+          else
+            echo "Files on the exclusion list were not applied:"
+            print -r -- "$extra"
+            echo "Staged copy kept at: $stage_dir"
+          fi
         else
           (( run_status )) || run_status=1
           print -ru2 -- "Apply failed. The edited copy is kept at: $stage_dir"
@@ -998,12 +1140,15 @@ EOF
       else
         echo ""
         echo "=== Ephemeral copy diff (host vs isolated copy) ==="
-        printf '%s\n' "$diff_out"
+        [[ -z "$delta" ]] || print -r -- "$delta"
+        [[ "$delta" != *'*deleting'* ]] || echo "Deletion lines are for information only: applying keeps host files."
+        [[ -n "$delta" ]] || { echo "Only files on the exclusion list changed. They are never applied:"; print -r -- "$extra"; }
         echo ""
         echo "Staged copy kept at: $stage_dir"
         print -r -- "To apply non-.git changes: ${(q)AI_VAULT_RSYNC} ${(q)return_args[@]}"
       fi
     fi
+    print -r -- "$delta"$'\n'"$extra" | _ai_vault_activity "$activity" end --status "$run_status" --itemized
   }
   return "$run_status"
 }

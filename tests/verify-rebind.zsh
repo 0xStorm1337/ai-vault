@@ -3,9 +3,13 @@ set -eu
 source "${0:A:h:h}/shell/ai-sandbox.zsh"
 tmp=$(mktemp -d)
 tmp=${tmp:A}
-trap 'rm -rf "$tmp"' EXIT
+sandbox="$tmp"
+trap 'rm -rf "$sandbox"' EXIT
+volume="$tmp/volume"
+tmp="$tmp/project"  # Apart: the vault itself is refused as a project.
+mkdir "$volume" "$tmp"
 cd "$tmp"
-export AI_VAULT_VOL="$tmp" AI_VAULT_LIMA="$tmp/lima" AI_VAULT_MODE=project
+export AI_VAULT_VOL="$volume" AI_VAULT_LIMA="$volume/lima" AI_VAULT_MODE=project
 mkdir -p "$AI_VAULT_LIMA/linux-test"
 _iterm_set_profile() { :; }
 _ai_vault_copy_workspace() { :; }
@@ -63,6 +67,20 @@ case_run clone vault --name linux-test --no-proxy
 grep -q '^clone vault-base linux-test ' calls
 [[ "$(cat mount)" == "$PWD" ]]
 case_run stop vault-stop linux-test
+# Only an existing, broken VM is force-stopped, and it is never deleted.
+for st in Running Stopped; do
+  print "$st" > state; : > calls
+  if vault-repair linux-test >/dev/null 2>&1 || grep -q '^stop ' calls; then echo "FAIL: repaired a $st VM"; exit 1; fi
+done
+unlink missing; print Broken > state; : > calls
+if vault --name linux-test --no-proxy >/dev/null 2>&1 || grep -Eq '^(stop|edit|start|shell) ' calls; then echo "FAIL: used a broken VM"; exit 1; fi
+for bad in '' --all other 'linux-test other'; do
+  if vault-repair "$bad" >/dev/null 2>&1 || grep -q '^stop ' calls; then echo "FAIL: repair accepted '$bad'"; exit 1; fi
+done
+case_run repair vault-repair linux-test
+grep -qx 'stop --force linux-test' calls
+[[ "$(cat state)" == Stopped ]]
+if grep -Eq '^(delete|edit|start) ' calls; then exit 1; fi
 case_run remove vault-rm linux-test
 [[ ${failed:-0} == 0 ]]
-print 'PASS: explicit rebind, copy re-entry, live, clone, stop, remove and oc'
+print 'PASS: explicit rebind, copy re-entry, live, clone, stop, repair, remove and oc'

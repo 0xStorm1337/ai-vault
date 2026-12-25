@@ -137,3 +137,7 @@ assert 'File' in [p.name for p in Path.cwd().iterdir()]
 assert Path('File').read_text().strip() == 'later-guest-change'
 PYCASE
 print 'PASS: initial-copy conflicts blocked in both apply modes; noise ignored; second pull, deletions, controls and snapshot checks safe'
+# The dashboard lists the files of each pull.
+pulls=("$AI_VAULT_VOL"/activity/*.jsonl(N))
+(( ${#pulls} )) && cat $pulls | jq -se 'any(.k=="start" and .where=="pull") and any(.k=="file") and any(.k=="end")' >/dev/null ||
+  { print -u2 'FAIL: pulls are not in the activity log'; exit 1; }

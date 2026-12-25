@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ai-vault</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><img src="/icon.svg" alt="" width="26" height="26">ai-vault</a>
+  <span class="views"><a id="to-activity" href="#/">Activity</a><a id="to-control" href="#/control">Controls</a></span>
+  <span id="demo" class="pill warn" hidden>Sample data, not your activity</span>
+  <span id="vault" class="pill" role="status"></span>
+</header>
+<div id="stopped" class="banner" role="alert" hidden></div>
+<form class="filters" id="filters" aria-label="Filters">
+  <div class="segments" role="radiogroup" aria-label="Time range">
+    <label><input type="radio" name="range" value="1"><span>24 hours</span></label>
+    <label><input type="radio" name="range" value="7" checked><span>7 days</span></label>
+    <label><input type="radio" name="range" value="30"><span>30 days</span></label>
+    <label><input type="radio" name="range" value="0"><span>All</span></label>
+  </div>
+  <label class="field"><span>Project</span><select name="project"></select></label>
+  <label class="field"><span>Agent</span><select name="agent"></select></label>
+</form>
+<div class="layout">
+  <nav id="sessions" aria-label="Sessions"></nav>
+  <main id="main" tabindex="-1"><p class="empty">Loading…</p></main>
+</div>
+<div id="tip" class="tip" role="status" hidden></div>
+</body>
+</html>

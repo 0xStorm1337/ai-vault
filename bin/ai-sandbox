@@ -26,12 +26,13 @@ provider_to_env() {
     openai)     echo "OPENAI_API_KEY" ;;
     gemini)     echo "GEMINI_API_KEY" ;;
     openrouter) echo "OPENROUTER_API_KEY" ;;
+    ollama)     echo "OLLAMA_API_KEY" ;;
     *)
       if service_names | grep -Fx -- "$1" >/dev/null; then
         echo "AI_VAULT_SERVICE_$(echo "$1" | tr 'a-z-' 'A-Z_')"
         return 0
       fi
-      echo "Unknown provider: $1 (supported: anthropic, openai, gemini, openrouter, github or a name from $AI_VAULT_SERVICES)" >&2
+      echo "Unknown provider: $1 (supported: anthropic, openai, gemini, openrouter, ollama, github or a name from $AI_VAULT_SERVICES)" >&2
       return 1
       ;;
   esac
@@ -44,7 +45,7 @@ cmd_keys() {
     set)
       local prov="${1:-}"
       if [[ -z "$prov" ]]; then
-        echo "Usage: ai-keys set <anthropic|openai|gemini|openrouter|github|service>" >&2
+        echo "Usage: ai-keys set <anthropic|openai|gemini|openrouter|ollama|github|service>" >&2
         return 1
       fi
       local env_var
@@ -76,7 +77,7 @@ cmd_keys() {
     rm|delete)
       local prov="${1:-}"
       if [[ -z "$prov" ]]; then
-        echo "Usage: ai-keys rm <anthropic|openai|gemini|openrouter|github|service>" >&2
+        echo "Usage: ai-keys rm <anthropic|openai|gemini|openrouter|ollama|github|service>" >&2
         return 1
       fi
       local env_var
@@ -86,7 +87,7 @@ cmd_keys() {
       ;;
     list|ls)
       printf "%-12s %-22s %s\n" "PROVIDER" "KEYCHAIN SERVICE" "STATUS"
-      for prov in anthropic openai gemini openrouter $(service_names); do
+      for prov in anthropic openai gemini openrouter ollama $(service_names); do
         local env_var status_str
         env_var="$(provider_to_env "$prov")"
         if [[ "$env_var" == AI_VAULT_SERVICE_* ]] && has_key_command "$prov"; then
@@ -100,7 +101,7 @@ cmd_keys() {
       done
       ;;
     *)
-      echo "Usage: ai-keys <list|set|rm> [anthropic|openai|gemini|openrouter|github|service]" >&2
+      echo "Usage: ai-keys <list|set|rm> [anthropic|openai|gemini|openrouter|ollama|github|service]" >&2
       return 1
       ;;
   esac
@@ -108,7 +109,9 @@ cmd_keys() {
 
 cmd_vm_name() {
   local dir_path="$1"
-  python3 - "$dir_path" <<'PY'
+  # -I everywhere: plain `python3 -` imports modules from the current folder, which is the untrusted
+  # project. A file named hashlib.py there would run on the Mac.
+  python3 -I - "$dir_path" <<'PY'
 import hashlib, os, re, sys
 p = os.path.realpath(sys.argv[1])
 base = os.path.basename(p).lower()
@@ -122,34 +125,7 @@ PY
 }
 
 cmd_git_fingerprint() {
-  local dir_path="$1"
-  if [[ ! -d "$dir_path/.git" ]]; then
-    return 0
-  fi
-  python3 - "$dir_path/.git" <<'PY'
-import hashlib, os, sys
-git_dir = sys.argv[1]
-entries = []
-cfg = os.path.join(git_dir, "config")
-if os.path.isfile(cfg):
-    with open(cfg, "rb") as f:
-        entries.append(("config", hashlib.sha256(f.read()).hexdigest()))
-hooks_dir = os.path.join(git_dir, "hooks")
-if os.path.isdir(hooks_dir):
-    for root, _, files in os.walk(hooks_dir):
-        for fn in sorted(files):
-            if fn.endswith(".sample"):
-                continue
-            full = os.path.join(root, fn)
-            rel = os.path.relpath(full, git_dir)
-            try:
-                with open(full, "rb") as f:
-                    entries.append((rel, hashlib.sha256(f.read()).hexdigest()))
-            except OSError:
-                entries.append((rel, "UNREADABLE"))
-for rel, digest in sorted(entries):
-    print(f"{digest}  {rel}")
-PY
+  python3 -I "$SCRIPT_DIR/ai-vault-git-fingerprint.py" "$1"
 }
 
 cmd_rsync_path() {
@@ -297,10 +273,51 @@ cmd_upgrade() {
 
   if command -v container >/dev/null 2>&1; then
     echo "Rebuilding ai-ephemeral microVM image..."
-    container build --no-cache -t ai-ephemeral "$REPO_ROOT/docker"
+    container build --dns-option no-aaaa --no-cache -t ai-ephemeral "$REPO_ROOT/docker"
     container builder stop >/dev/null 2>&1 || true
     echo "ai-ephemeral rebuilt cleanly."
   fi
+}
+
+cmd_ui() {
+  export AI_VAULT_VOL AI_VAULT_LIMA AI_VAULT_BUNDLE
+  python3 -I "$SCRIPT_DIR/ai-vault-ui.py" "$@"
+}
+
+# A small app with the ai-vault icon that opens the dashboard. It only runs this checkout, so it needs no updates.
+cmd_app() {
+  local app="${1:-$HOME/Applications}/ai-vault.app" id=ai-vault.dashboard contents plist volume=""
+  contents="$app/Contents"
+  plist="$contents/Info.plist"
+  if [[ -L "$app" ]] ||
+    [[ -e "$app" && "$(plutil -extract CFBundleIdentifier raw "$plist" 2>/dev/null)" != "$id" ]]; then
+    echo "$app is a different app. It was not changed." >&2
+    return 1
+  fi
+  mkdir -p "$contents/MacOS" "$contents/Resources"
+  plutil -create xml1 "$plist"
+  plutil -insert CFBundleIdentifier -string "$id" "$plist"
+  plutil -insert CFBundleName -string ai-vault "$plist"
+  plutil -insert CFBundlePackageType -string APPL "$plist"
+  plutil -insert CFBundleShortVersionString -string 1.0 "$plist"
+  plutil -insert CFBundleExecutable -string ai-vault "$plist"
+  plutil -insert CFBundleIconFile -string icon "$plist"
+  plutil -insert LSUIElement -bool true "$plist"  # it only opens the browser
+  plutil -insert LSArchitecturePriority -json "[\"arm64\"]" "$plist"  # else macOS asks for Rosetta to run a script
+  cp "$REPO_ROOT/ui/icon.icns" "$contents/Resources/icon.icns"
+  # Finder does not read ~/.zshrc, so keep another vault volume here.
+  if [[ "$AI_VAULT_VOL" != /Volumes/AIVault ]]; then volume="export AI_VAULT_VOL=$(printf %q "$AI_VAULT_VOL")"; fi
+  cat > "$contents/MacOS/ai-vault" <<APP
+#!/bin/bash
+$volume
+$(printf %q "$SCRIPT_DIR/ai-sandbox") ui && exit
+/usr/bin/osascript -e 'display alert "ai-vault could not open the dashboard" message "If you moved the ai-vault folder, run install.sh in it again. Otherwise run vault-ui in Terminal to see the error."' >/dev/null
+exit 1
+APP
+  chmod +x "$contents/MacOS/ai-vault"
+  codesign --force --sign - "$app" 2>/dev/null || true
+  touch "$app"  # Finder reloads the icon
+  echo "Installed $app"
 }
 
 cmd_ls() {
@@ -357,6 +374,8 @@ main() {
     init-base)       cmd_init_base "$@" ;;
     upgrade)         cmd_upgrade "$@" ;;
     ls)              cmd_ls "$@" ;;
+    ui)              cmd_ui "$@" ;;
+    app)             cmd_app "$@" ;;
     container-net)   cmd_container_net "$@" ;;
     *)
       cat <<EOF
@@ -365,10 +384,12 @@ ai-sandbox helper CLI (part of ai-vault)
 Subcommands:
   keys <list|set|rm> [provider]   Manage macOS Keychain API keys for ai-proxy
   vm-name <dir>                   Compute per-project Lima VM instance name
-  git-fingerprint <dir>           Compute SHA-256 fingerprint of .git/config & .git/hooks
+  git-fingerprint <dir>           Fingerprint Git config, hooks and pointers in a project
   init-base                       Create golden 'vault-base' VM with Rosetta & OpenCode v2
   upgrade                         Upgrade OpenCode v2 in vault-base and rebuild ai-ephemeral
+  app [folder]                    Create ai-vault.app, which opens the dashboard (default: ~/Applications)
   ls                              List all VMs inside the encrypted AI Vault
+  ui [--demo]                     Open the activity dashboard in your browser
   container-net                   Print Apple container default gateway & subnet
 EOF
       ;;

@@ -58,6 +58,33 @@ kept=$(sed -n 's/^Apply failed. The edited copy is kept at: //p' "$tmp/result")
 ! grep -q '^Applied ' "$tmp/result" || exit 1
 print 'PASS: receiver failure returns an error and preserves the edited copy'
 
+# Excluded files never reach the guest, and guest file names cannot send commands to the terminal.
+container() {
+  while [[ "$1" != -v ]]; do shift; done
+  local stage="${2%:/workspace}"
+  [[ -f "$stage/file" ]] || return 1
+  (cd "$stage" && find . -mindepth 1 | sort) > "$tmp/visible"
+  [[ -z "${GUEST_FILE:-}" ]] || print guest > "$stage/$GUEST_FILE"
+}
+mkdir -p "$tmp/secrets/.git/hooks" "$tmp/secrets/.git/modules/a/hooks" "$tmp/secrets/.docker" "$tmp/secrets/.kube"
+cd "$tmp/secrets"
+for secret in .env .envrc id_rsa id_ecdsa .pgpass prod.tfstate private.txt .docker/config.json .kube/config \
+  .git/config .git/config.worktree .git/hooks/pre-push .git/modules/a/config .git/modules/a/hooks/x; do
+  print secret > "$secret"
+done
+print private.txt > .vaultignore
+print original > file
+ai-tmp --no-proxy --copy > "$tmp/result"
+[[ ! -s "$tmp/result" ]] || { print -u2 'FAIL: excluded host files are reported as changes'; cat "$tmp/result" >&2; exit 1; }
+if (cd "$tmp/secrets" && grep -rl secret .) | grep -Fxf "$tmp/visible"; then print -u2 'FAIL: the guest received a secret'; exit 1; fi
+GUEST_FILE=$'a\033]0;hijack\007b' ai-tmp --no-proxy --copy > "$tmp/result" 2>&1
+grep -q hijack "$tmp/result" && ! grep -q $'\033' "$tmp/result" || { print -u2 'FAIL: raw terminal codes in the diff'; exit 1; }
+# Work in an excluded place is not applied, but it is not lost either.
+GUEST_FILE=.env ai-tmp --no-proxy --copy --apply > "$tmp/result"
+kept=$(sed -n 's/^Staged copy kept at: //p' "$tmp/result")
+[[ "$(cat .env)" == secret && "$(cat "$kept/.env")" == guest ]] || { print -u2 'FAIL: excluded guest file applied or lost'; exit 1; }
+print 'PASS: secrets stay on the host, file names are escaped, excluded guest files are kept but not applied'
+
 container() { touch "$tmp/launched"; return 17; }
 cat > "$tmp/unsupported" <<'SH'
 #!/bin/sh

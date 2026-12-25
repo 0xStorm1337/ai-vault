@@ -1,3 +1,5 @@
+<img src="ui/icon.svg" alt="" width="96" align="right">
+
 # ai-vault
 
 Run AI coding agents (OpenCode, Claude Code, Codex, and others) in isolated, encrypted virtual machines on your **Apple Silicon Mac (macOS 26+)**—without exposing your home folder, SSH keys, local Mac services, or raw API keys.
@@ -53,6 +55,7 @@ flowchart LR
 ### Requirements
 - Apple Silicon Mac (`arm64`) running **macOS 26+**
 - [Homebrew](https://brew.sh)
+- Apple's **Rosetta** (`./install.sh` starts its installation if it is missing)
 - **Lima 2.3+** and **upstream `rsync` 3.5.2+** (installed automatically by `./install.sh`; macOS's built-in `openrsync` is not used)
 - *(Optional)* **iTerm2** for automatic subtle background tinting and corner badges (`VAULT VM` / `EPHEMERAL`)
 
@@ -64,7 +67,12 @@ cd ai-vault
 source ~/.zshrc
 ```
 
-### Step 2: Create Your Encrypted Vault Disk
+### Step 2: Set Up with Buttons
+Open the **ai-vault** app (Spotlight, or run `vault-ui`) and follow the steps on the page: **Create your vault**, **Unlock it**, **Set up the first virtual machine**, **Add an API key**. Passphrases and keys are typed in macOS windows, not in the page.
+
+That's all. Steps 3 and 4 are the same in Terminal, if you prefer commands.
+
+### Step 3: Create Your Encrypted Vault Disk in Terminal
 Choose a strong passphrase when prompted. **Do not** save it to Keychain if you want the vault to require your passphrase every time you unlock it.
 
 *(Use `--size 300g` instead of `150g` if you also plan to run experimental macOS VMs.)*
@@ -79,7 +87,7 @@ vault-init-base
 
 `vault-init-base` creates one clean Ubuntu base VM (`vault-base`) with dev tools, Node, OpenCode v2, and Rosetta. Every project VM clones from it in seconds.
 
-### Step 3: Save Your Cloud API Keys
+### Step 4: Save Your Cloud API Keys in Terminal
 Your keys are stored in **macOS Keychain** and never enter any VM.
 
 ```bash
@@ -87,6 +95,7 @@ ai-keys set anthropic     # prompts with hidden input (supports keys up to 1,000
 ai-keys set openai
 ai-keys set gemini
 ai-keys set openrouter
+ai-keys set ollama        # Ollama Cloud, key from https://ollama.com/settings/keys
 
 ai-keys list              # check which keys are saved
 ai-keys rm <name>         # delete a saved key
@@ -95,6 +104,8 @@ ai-keys rm <name>         # delete a saved key
 ---
 
 ## Everyday Commands
+
+Each command below also has a button on the **Controls** page of the ai-vault app (`vault-ui`).
 
 ### 1. Persistent Project VMs (`vault` and `oc`)
 Run these from inside any project folder:
@@ -106,7 +117,9 @@ Run these from inside any project folder:
 | `vault --name worker-2` | Start a second independent VM for the same project |
 | `oc --shared` | Use one shared `vault` VM instead of one VM per project |
 | `vault-ls` | List all VMs, their status, CPU/RAM, and mounted folders |
+| `vault-ui` | Open the dashboard: a button for each command, and which agent did what, and when (`vault-ui --demo` shows sample data) |
 | `vault-stop` | Stop the current project's VM (or `vault-stop --all` for every VM) |
+| `vault-repair <vm>` | Force-stop a VM that Lima shows as `Broken`, so that it can start again. Its disk is kept |
 | `vault-rm` | Delete the current project's VM (or `vault-rm <name>`) |
 | `vault-lock` | Verify every VM is stopped, then lock and re-encrypt the vault disk |
 | `vault-upgrade` | Update OpenCode in `vault-base` and rebuild the `ai-tmp` image |
@@ -120,17 +133,40 @@ Need a quick, disposable sandbox that vanishes as soon as you quit?
 | :--- | :--- |
 | `ai-tmp` | Pure research microVM with **zero access** to Mac files, deleted on exit |
 | `ai-tmp .` | Live-mount **only** your current folder at `/workspace`, deleted on exit |
-| `ai-tmp --copy` | Work on an isolated copy of your folder and show a diff on exit |
+| `ai-tmp --copy` | Work on an isolated copy of your folder, without the files listed by `vault-copy-excludes`, and show a diff on exit |
 | `ai-tmp --copy --apply` | Same, and automatically copy safe changes back to your Mac on exit |
 | `ai-tmp shell` | Drop into `bash` instead of OpenCode |
 
-When returning files from `ai-tmp --copy`, devices, special files (FIFOs/sockets), and `.git` entries (any letter case) are always skipped. If `--apply` hits an error, your edited copy is kept and its path is printed so nothing is lost.
+When returning files from `ai-tmp --copy`, devices, special files (FIFOs/sockets), and `.git` entries (any letter case) are always skipped. If `--apply` hits an error, your edited copy is kept and its path is printed so nothing is lost. Files on the exclusion list (`config/copy-excludes` and `.vaultignore`) are never applied; if the agent created some, the copy is kept too.
+
+---
+
+## The ai-vault App (`vault-ui`)
+
+```bash
+vault-ui          # opens the dashboard in your browser
+vault-ui --demo   # the same with sample data, works before you set anything up
+```
+
+You can also open the **ai-vault** app with Spotlight or keep it in the Dock. `./install.sh` puts it in `~/Applications`.
+
+**Controls** has the setup steps and a button for each command: lock and unlock, stop or delete a machine, save or remove a key, start an agent. Agents open in a Terminal window, after you choose the project folder. Custom services (`--service`, `ai-keys set <service>`) and `--no-proxy` for Linux are only available in Terminal.
+
+**Activity** shows running and past sessions, a timeline for each one, and every command, file edit, web request and blocked request with its time. It updates while an agent works.
+
+- **Works with any agent that uses your keys through the proxy:** OpenCode, Claude Code, Codex and others. Nothing is installed in the VM, and an agent cannot edit the log.
+- **Private:** The log is in the encrypted vault (`/Volumes/AIVault/activity`), so `vault-lock` locks it too. The page is only reachable from your Mac.
+- **What the buttons cannot do:** The page can only choose from a fixed list of actions. It cannot send a command, a folder or a secret. Passphrases, keys and folders are asked for in macOS windows, and deleting a machine or a key needs your confirmation there.
+- **What is stored:** commands, file paths, web addresses, blocked requests, token counts, and the files that changed in a live folder. Prompts, answers, file contents and command output are not stored. Known keys and typical secrets in commands are replaced with `[hidden]`, but this is pattern matching: a password in an unusual form can stay visible.
+- **What you do not see:** With `--no-proxy` or an agent's own subscription sign-in, the AI traffic does not pass through your Mac, so you only see the session and its changed files. The list shows what the AI asked the agent to do. What a program does after it starts is not visible.
+- `ai-tmp` is recorded only while the vault is unlocked.
+- **Turn it off:** `export AI_VAULT_ACTIVITY=off`. **Delete the log:** `rm -r /Volumes/AIVault/activity`. Nothing is deleted automatically.
 
 ---
 
 ## Copy Mode for Untrusted Repos (`--copy` + `vault-pull`)
 
-Live mounts let you edit files in your Mac IDE while the agent works (and `ai-vault` warns you if `.git/config` or `.git/hooks` changed). For untrusted repos—or whenever you want **zero host mounts**—use **Copy Mode**:
+Live mounts let you edit files in your Mac IDE while the agent works (and `ai-vault` warns you at the end if a file changed that can make Git run a program on your Mac). For untrusted repos—or whenever you want **zero host mounts**—use **Copy Mode**:
 
 ```bash
 oc --copy                           # Copy project into VM once; later runs keep guest edits
@@ -144,7 +180,7 @@ vault-pull --apply --delete <dir>   # Same, plus apply deletions listed in the p
 - **No accidental switch to live mount:** Once a VM is in copy mode, plain `vault` refuses to mount your Mac folder. Run `vault --rebind` explicitly if you want to switch to a live mount.
 - **Explicit refresh with backup:** To start fresh from your Mac's files, run `vault --refresh-copy` and type `REPLACE`. The old guest workspace is archived to `/workspace-backup.XXXXXX/workspace` first.
 - **Review before applying (works offline):** `vault-pull` saves a frozen snapshot (`files/` + `receipt.json`) and checks that your Mac folder hasn't changed since the copy or last apply. `vault-pull --apply <stage-dir>` verifies the snapshot wasn't altered after preview, applies it without touching the VM, and updates the host baseline.
-- **Automatic exclusions:** Common secrets and build folders (`.env*`, `.ssh/`, `.aws/`, `.git/config`, `.git/hooks/`, `*.p8`, `*.p12`, `node_modules/`, `/build/`, `/dist/`, `/DerivedData/`, `.DS_Store`, `xcuserdata/`, etc.) are skipped automatically via `config/copy-excludes`.
+- **Automatic exclusions:** Common secrets and build folders (`.env*`, `.ssh/`, `.aws/`, `.kube/`, `.gnupg/`, `*.tfstate`, `.git/config`, `.git/hooks/`, `*.p8`, `*.p12`, `node_modules/`, `/build/`, `/dist/`, `/DerivedData/`, `.DS_Store`, `xcuserdata/`, etc.) are skipped automatically via `config/copy-excludes`.
   - Run `vault-copy-excludes` to see exactly what will be skipped.
   - Add project-specific exclusion patterns in a `.vaultignore` file (plain patterns only—no symlinks or rsync filter directives like `!`, `+ `, or `- `). `.vaultignore` and `.git` are never pulled back from the VM.
   - These are filename rules, not secret scanners—always check your repo before copying.
@@ -279,6 +315,10 @@ vault-rm --os macos                         # Delete this project's macOS VM
 - **Host loopback blocked (Lima 2.3+):** All Vault VMs enforce `networkOpts.hostLoopback: false` (VZ without `user-v2`), so guests cannot reach services bound to `127.0.0.1` on your Mac via `host.lima.internal`. Existing stopped VMs are upgraded automatically; running legacy VMs must be stopped once with `vault-stop`. *(Note: this does not block your Mac's LAN IP or other devices on your local network. `ai-proxy` keeps working over its SSH reverse tunnel.)*
 - **Upstream `rsync` 3.5.2+ required:** Copy and pull commands automatically prefer `/opt/homebrew/bin/rsync` (override via `AI_VAULT_RSYNC`) and reject macOS `openrsync` or older versions. Update with `brew upgrade rsync` (and run `unset AI_VAULT_RSYNC` if you had an older path cached).
 - **Verified shutdown:** `vault-stop --all` confirms every VM actually stopped, and `vault-lock` refuses to eject `/Volumes/AIVault` if any VM fails to shut down.
+
+- **Live mounts are for code you trust:** The Git check runs when your session ends. It cannot stop your editor or shell prompt from running Git during the session, and the VM keeps running afterwards, so a background process can still write to the folder. Run `vault-stop` before you rely on the check, and use `--copy` for untrusted repos.
+- **Refused folders:** `/`, your home folder and everything above it, `~/Library`, credential folders such as `~/.ssh`, `~/.aws` and `~/.gnupg`, and the vault itself. Your `ai-vault` installation can only be used with `--copy`, because your shell runs its code.
+- **Proxy limits:** Request bodies over 64 MB, malformed requests and more than 64 connections at once are refused.
 
 For the full threat model, trust zones, and route allowlists, see [docs/architecture.md](docs/architecture.md).
 

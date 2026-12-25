@@ -23,7 +23,7 @@ Without a proxy, any raw `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` placed inside a 
 With `ai-proxy`:
 - Raw keys are loaded directly from macOS Keychain on the host and **never enter the guest**.
 - Each session generates a fresh 256-bit capability token (`ai_cap_<hex>`), verified in constant time (`hmac.compare_digest`). Exfiltrating the capability token off-host is useless.
-- **Default-deny route allowlist** (all other methods/paths return `403`, path traversal sequences are rejected):
+- **Default-deny route allowlist** (all other methods/paths return `403`; path traversal, double encoding and encoded control characters are rejected):
 
 | Prefix | Pinned Upstream | Injected Header | Allowed Routes |
 | :--- | :--- | :--- | :--- |
@@ -31,8 +31,13 @@ With `ai-proxy`:
 | `/openai` | `https://api.openai.com` | `Authorization: Bearer` | `POST /v1/responses`, `POST /v1/chat/completions` |
 | `/gemini` | `https://generativelanguage.googleapis.com` | `x-goog-api-key` | `POST /v1beta/models/*:generateContent`, `*:streamGenerateContent` |
 | `/openrouter` | `https://openrouter.ai/api` | `Authorization: Bearer` | `POST /v1/chat/completions`, `POST /v1/responses` |
+| `/ollama` | `https://ollama.com` (Ollama Cloud) | `Authorization: Bearer` | `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/messages` |
 | `/github` (only with `--github owner/repo`) | `https://api.github.com/repos/<owner>/<repo>` | `Authorization: Bearer` | `GET` for `/issues`, `/pulls`, `/actions/runs` and selected subpaths (`GITHUB_ALLOW` in `bin/ai-proxy`) |
 | `/<name>` (only with `--service <name>`) | `url` from the host's `services.json` | Set per service | `allow` rules from `services.json` |
+
+OpenCode ignores most `*_BASE_URL` variables, so it also gets the proxy addresses through `OPENCODE_CONFIG_CONTENT`. Its
+background server keeps the address and token of the session that started it. `oc` therefore starts it with `--standalone`.
+In a `vault` shell, use `opencode --standalone`.
 
 Services use the same rules as `--github`. The definition file and the key stay on the host. Every
 `vault` and `ai-tmp` start is refused if the project contains that file or the file has a hard link. This also
@@ -46,13 +51,15 @@ The keys are held in a shell variable and passed to the background proxy through
 through process arguments, the environment or a file. A failing command stops the start; there is no fallback to
 Keychain. The guest cannot change the command, because it is part of the protected `services.json`.
 
+- Headers that some servers use to replace the method, path or host (`X-HTTP-Method-Override`, `X-Original-URL`, `X-Forwarded-*`, names with underscores) are dropped. Bodies are limited to 64 MB each and 256 MB per session, connections to 64.
+- **Known limit:** the capability token is visible in the process arguments of `limactl` and `container` while a session runs. On a Mac with several logged-in users, another user could read it and use the proxy until the session ends.
 - **Lima transport:** `ai-proxy` binds strictly to `127.0.0.1:<ephemeral-port>` and is exposed into the guest via a dedicated `ssh -R` reverse tunnel (`ControlMaster=no`) torn down in the zsh `always` block.
 - **Apple `container` transport:** `ai-proxy` binds to the `container` vmnet bridge (`192.168.64.1`, or `0.0.0.0` with strict `--allow-cidr 192.168.64.0/24` socket source-IP filtering when vmnet creates the bridge dynamically) + capability token auth.
 
 ### 2. Copy Mode vs. Live-Mount Mode (`.git` & Exclusions Protection)
-- **Live-mount (`vault` / `oc` / `ai-tmp .`):** Fast two-way sync with your Mac IDE. On entry, `ai-vault` snapshots SHA-256 digests of `.git/config` and `.git/hooks/*` and warns immediately on exit if either was modified—preventing silent hook injection before your next host `git push`. Switching a marked copy VM back to a live mount requires explicit `vault --rebind`.
+- **Live-mount (`vault` / `oc` / `ai-tmp .`):** Fast two-way sync with your Mac IDE. On entry and exit, `bin/ai-vault-git-fingerprint.py` records every file that can make host Git run a program: `config`, `config.worktree`, hooks, `core.hooksPath` and `include.path` targets inside the project, `commondir`/`gitdir` pointers, submodules, worktrees, nested and bare repositories, and a `.git` that did not exist before. A difference is reported with the file names. This detects changes, it does not prevent them: Git run by an editor or prompt during the session, or writes by a VM that is still running afterwards, are not covered. Switching a marked copy VM back to a live mount requires explicit `vault --rebind`.
 - **Copy mode (`vault --copy` / `oc --copy` / `ai-tmp --copy`):** Zero host mounts (`--mount-none`) using upstream `rsync >= 3.5.2`. Persistent VMs initialize `/workspace` once with `config/copy-excludes` + optional `.vaultignore` and track a host baseline + `.copy-generation`. `vault-pull` seals a private snapshot (`files/` + `receipt.json`, skipping devices, special files, `.vaultignore`, and `.git` in any ASCII case) for offline `vault-pull --apply [--delete] <stage>`.
-- **Host path & network guardrails:** Both `vault` and `ai-tmp` refuse to mount or copy `/`, `~`, `~/.ssh`, or any directory containing `services.json` (or when it has a hard link). Persistent VMs enforce Lima >= 2.3 with `networkOpts.hostLoopback: false` (VZ without `user-v2`) to block guest access to Mac `127.0.0.1` services.
+- **Host path & network guardrails:** Host-side Python runs with `-I`, so that files in the project are never imported as modules. Both `vault` and `ai-tmp` refuse to mount or copy `/`, `~` or any folder above it, `~/Library`, credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg` and others), the vault volume, or any directory containing `services.json` (or when it has a hard link). Persistent VMs enforce Lima >= 2.3 with `networkOpts.hostLoopback: false` (VZ without `user-v2`) to block guest access to Mac `127.0.0.1` services.
 
 ### 3. Per-Project VM Isolation & Socket Path Budget
 - Each project gets its own cloned Lima VM named `p-<slug>-<4-char-hash>` (Linux) or `m-<slug>-<4-char-hash>` (macOS, max 21 chars), cloned copy-on-write from a stopped golden template (`vault-base` with **Rosetta `x86_64`**, or `vault-base-macos`). Both golden template names are reserved.
@@ -62,6 +69,17 @@ Keychain. The guest cannot change the command, because it is part of the protect
 - Never forward `SSH_AUTH_SOCK` into VMs or containers.
 - Commit local work before running unattended agent tasks on a live-mounted `$PWD`.
 - Perform `git push` from your Mac host (or use a fine-grained single-repo token).
+
+### 5. Activity Log & Dashboard (`vault-ui`)
+- **Recorded on the host only.** `shell/ai-sandbox.zsh` writes the start, end, exit status and changed files of a session. `ai-proxy` reads the tool calls in the provider's answers while they stream through (Anthropic Messages, OpenAI Responses and Chat Completions, Gemini), and writes calls to other services and refused requests. For readable answers it reduces `Accept-Encoding` to `gzip` or `identity`; the bytes are passed on unchanged. A guest has no access to the log.
+- **What a guest can influence:** `User-Agent` (the agent name) and whether a result is reported as done or failed. The tool calls come from the provider. They show what was requested, not that it ran or what a program did afterwards. Host file dates are limited to the session time. A write that restores size and date is listed as "touched" because of its `ctime`.
+- **Limits:** Each kind of event has its own budget (for example 500 refused requests), so a flood of one kind cannot push out another. The number of missing events is recorded. Answers over 8 MB are passed on but marked as not read. A failure of the log never stops a session.
+- **Storage:** `<vault volume>/activity/<session>.jsonl`, mode 0600, opened only for each write so that the volume can be ejected. Secrets known to the proxy are replaced, others by patterns (best effort).
+- **Page:** `bin/ai-vault-ui.py` binds to `127.0.0.1`, which guests cannot reach, checks `Host` against DNS rebinding and needs a random key per run. The key is in the URL fragment and is moved to `sessionStorage`. A strict Content Security Policy allows only the page's own files, and logged text is inserted only as text. The server keeps running while the vault is unlocked, also when the page is in the background. It stops after 15 minutes with a locked vault and no page.
+- **Buttons:** `POST /api/action` also needs the page's own `Origin`. The body holds only the name of an action from a fixed list and, for some, a target that must be a known provider or an existing VM (`bin/ai_vault_actions.py`). One action runs at a time.
+- **Secrets, folders and confirmations** come from macOS windows (`osascript`), never from the page. Passphrases and keys go to `diskutil` and `ai-sandbox keys` through stdin, not as arguments, and are not in the output shown on the page. So code that got the page's key could still open windows, stop machines or start a throwaway one, but not read a secret or delete a machine or key without the user. The passphrase is in the memory of the local server and `osascript` while it is used.
+- **Create your vault** never replaces an existing bundle. **Set up again** replaces only `vault-base`, after a confirmation. A base VM whose first setup fails is removed, because it would look ready.
+- **Terminal commands** are written to a mode 0700 file in a private temporary folder and opened with `open`, so the app needs no permission to control Terminal. Folder and names are quoted.
 
 ## Experimental macOS project VMs
 

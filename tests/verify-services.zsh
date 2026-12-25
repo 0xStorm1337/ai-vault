@@ -71,6 +71,21 @@ has '^opencode$'
 lacks ANTHROPIC
 lacks REAL
 
+# OpenCode gets the proxy addresses as configuration, and no background server that keeps an old token.
+export OLLAMA_API_KEY=REAL
+oc $run run hi --model x >/dev/null
+[[ "$(tail -6 "$tmp/session" | tr '\n' ' ')" == 'opencode run --standalone hi --model x ' ]] || { cat "$tmp/session"; exit 1; }
+sed -n 's/^OPENCODE_CONFIG_CONTENT=//p' "$tmp/session" | jq -e '.provider |
+  (.anthropic.options.baseURL | test("^http://127.0.0.1:[0-9]+/anthropic/v1$")) and
+  (."ollama-cloud".options.baseURL | test("^http://127.0.0.1:[0-9]+/ollama/v1$"))' >/dev/null
+has '^OLLAMA_API_KEY=ai_cap_'
+lacks REAL
+oc $run >/dev/null
+[[ "$(tail -2 "$tmp/session" | tr '\n' ' ')" == 'opencode --standalone ' ]]
+oc $run session list >/dev/null
+lacks '^--standalone$'
+unset OLLAMA_API_KEY
+
 # A password manager is asked once, can use the terminal, and its key stays out of the guest and out of arguments.
 cat > "$tmp/bin/manager" <<'SH'
 #!/bin/sh

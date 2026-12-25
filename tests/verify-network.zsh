@@ -47,8 +47,9 @@ unfunction limactl
 _iterm_set_profile() { :; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cd -P "$tmp"
-export PATH="$PWD:$PATH" AI_VAULT_VOL="$PWD" AI_VAULT_LIMA="$PWD/lima"
+mkdir "$tmp/project" "$tmp/volume"  # Apart: the vault itself is refused as a project.
+cd -P "$tmp/project"
+export PATH="$PWD:$PATH" AI_VAULT_VOL="${PWD:h}/volume" AI_VAULT_LIMA="${PWD:h}/volume/lima"
 cat > limactl <<'SH'
 #!/bin/sh
 case "$1 $2" in

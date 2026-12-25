@@ -26,6 +26,16 @@ if ! command -v brew >/dev/null 2>&1; then
   echo "Error: Homebrew is required. Install from https://brew.sh" >&2
   exit 1
 fi
+# The image builder and the base VM run x86_64 programs with Rosetta. Without it both fail with a VM error.
+has_rosetta() { arch -x86_64 /usr/bin/true 2>/dev/null; }
+if ! has_rosetta; then
+  echo "==> Installing Apple's Rosetta (Apple asks you to accept its license)..."
+  if [[ -t 0 ]]; then softwareupdate --install-rosetta || true; fi
+  if ! has_rosetta; then
+    echo "Error: Rosetta is required. Run this in Terminal, then ./install.sh again: softwareupdate --install-rosetta" >&2
+    exit 1
+  fi
+fi
 
 chmod +x "$REPO_ROOT/bin/ai-proxy" "$REPO_ROOT/bin/ai-sandbox" "$REPO_ROOT/tests/verify.sh"
 
@@ -42,7 +52,8 @@ if (( ! SKIP_BREW )); then
     brew services start container
     sleep 2
   fi
-  if ! container system kernel list 2>/dev/null | grep -qi "default"; then
+  # There is no command to list kernels, and setting the same one again is an error.
+  if [[ ! -e "$HOME/Library/Application Support/com.apple.container/kernels/default.kernel-arm64" ]]; then
     container system kernel set --recommended
   fi
 fi
@@ -51,7 +62,8 @@ fi
 
 if (( ! SKIP_BUILD )); then
   echo "==> Building ai-ephemeral microVM image (Node 22 + OpenCode v2)..."
-  container build -t ai-ephemeral "$REPO_ROOT/docker"
+  # The container network has no IPv6 route, and its DNS relay fails on long IPv6 answers (registry.npmjs.org).
+  container build --dns-option no-aaaa -t ai-ephemeral "$REPO_ROOT/docker"
   container builder stop >/dev/null 2>&1 || true
 fi
 
@@ -61,6 +73,9 @@ if [[ -d "/Applications/iTerm.app" ]]; then
   mkdir -p "$ITERM_DIR"
   cp "$REPO_ROOT/iterm2/ai-sandbox.json" "$ITERM_DIR/ai-sandbox.json"
 fi
+
+echo "==> Installing the ai-vault app (buttons for each command, and the activity log)..."
+"$REPO_ROOT/bin/ai-sandbox" app || true
 
 echo "==> Wiring shell integration into ~/.zshrc..."
 ZSHRC="$HOME/.zshrc"
@@ -72,7 +87,7 @@ source \"${REPO_ROOT}/shell/ai-sandbox.zsh\"
 ${END_MARK}"
 
 if grep -Fq "$START_MARK" "$ZSHRC"; then
-  python3 - "$ZSHRC" "$START_MARK" "$END_MARK" "$SOURCE_BLOCK" <<'PY'
+  python3 -I - "$ZSHRC" "$START_MARK" "$END_MARK" "$SOURCE_BLOCK" <<'PY'
 import sys
 path, start, end, block = sys.argv[1:5]
 txt = open(path, "r", encoding="utf-8").read()
@@ -88,17 +103,7 @@ fi
 echo ""
 echo "ai-vault installed successfully!"
 echo ""
-echo "Next steps:"
-echo "  1. Reload your shell:   source ~/.zshrc"
-if [[ ! -e "$HOME/.ai-vault.sparsebundle" ]]; then
-  echo "  2. Create your encrypted AES-256 Vault volume (do NOT save passphrase in Keychain):"
-  echo "       diskutil image create blank --encrypt --format UDSB --size 150g \\"
-  echo "         --volumeName AIVault --fs APFS ~/.ai-vault.sparsebundle"
-  echo "       diskutil image attach ~/.ai-vault.sparsebundle"
-  echo "  3. Initialize the golden base VM (with Rosetta & OpenCode v2):"
-  echo "       vault-init-base"
-fi
-echo "  4. Store cloud API keys in macOS Keychain for the host-side credential proxy:"
-echo "       ai-keys set anthropic   # or openai | gemini | openrouter"
-echo "  5. Enter a project and launch:"
-echo "       cd ~/repos/my-project && oc"
+echo "Next: open the ai-vault app and follow the buttons (Create your vault, Unlock it, ...):"
+echo "    open ~/Applications/ai-vault.app"
+echo ""
+echo "Or use the commands from the README in a new Terminal window. vault-ui --demo shows sample data."
