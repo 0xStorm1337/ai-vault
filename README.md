@@ -2,24 +2,26 @@
 
 # ai-vault
 
-Run AI coding agents (OpenCode, Claude Code, Codex, and others) in isolated, encrypted virtual machines on your **Apple Silicon Mac (macOS 26+)**—without exposing your home folder, SSH keys, local Mac services, or raw API keys.
+Run AI coding agents (OpenCode, Claude Code, Codex, and others) in isolated, encrypted virtual machines on your **Apple Silicon Mac (macOS 26+)** without exposing your home folder, SSH keys, local Mac services, or raw API keys.
+
+**[Website & Full Docs](https://0xstorm1337.github.io/ai-vault/)** · **[Commands](https://0xstorm1337.github.io/ai-vault/commands.html)** · **[Architecture & Security](https://0xstorm1337.github.io/ai-vault/security.html)** · **[Security Policy](SECURITY.md)**
 
 <p align="center">
   <img src="docs/assets/vault-ui-demo.gif" alt="ai-vault dashboard walkthrough: Activity overview, live session timeline, blocked proxy requests, one-click Controls, and Light/Dark mode" width="860">
   <br>
-  <sub>Local <code>vault-ui</code> dashboard running on <code>127.0.0.1</code> — try it anytime with <code>vault-ui --demo</code></sub>
+  <sub>Local <code>vault-ui</code> dashboard running on <code>127.0.0.1</code> - try it anytime with <code>vault-ui --demo</code></sub>
 </p>
 
 ---
 
 ## Why Use ai-vault?
 
-- **Only your current project is visible.** Agents never see `~`, `~/.ssh`, other repos, or personal files.
-- **Encrypted at rest.** Your persistent VMs live inside an AES-256 encrypted disk image (`~/.ai-vault.sparsebundle`). Unlock it with your passphrase when you work; run `vault-lock` when you're done and everything is safely shut down and locked again.
-- **API keys stay on your Mac.** A built-in local proxy (`ai-proxy`) keeps your real keys in macOS Keychain and gives the VM only a temporary session token that works on strictly allowed API routes.
-- **Works for both everyday coding and untrusted repos.** Use a live folder mount for instant edits in your Mac IDE, or `--copy` mode for zero host mounts with a review-before-apply snapshot workflow.
-- **Fast throwaway sandboxes (`ai-tmp`).** Spin up a brand-new Linux microVM in under a second for quick research, and have it automatically destroyed when you exit.
-- **Experimental macOS VMs (`--os macos`).** Need Xcode or iOS Simulator? Spin up isolated macOS project VMs inside the same encrypted vault.
+- **Only your current project is visible.** Agents never see `~`, `~/.ssh`, `~/Library`, credential folders, other repos, or personal files.
+- **Encrypted at rest.** Persistent VMs live inside an AES-256 encrypted disk image (`~/.ai-vault.sparsebundle`). Unlock it with your passphrase when you work; run `vault-lock` when you're done and every VM is verified stopped and re-encrypted.
+- **API & service keys stay on your Mac.** A host-side proxy (`ai-proxy`) keeps your real keys in macOS Keychain (or 1Password / Proton Pass / KeePassXC) and hands the VM only a temporary session token locked to strictly allowed API routes.
+- **Live activity dashboard & protection switches (`vault-ui`).** See every command, file edit, web call, and blocked request recorded on the host, manage everything with one-click buttons, and toggle **Network isolation** or **Live-mount guard** without restarting.
+- **Safe for both everyday coding and untrusted repos.** Use a live folder mount for instant IDE sync, or `--copy` mode for zero host mounts with offline review-before-apply snapshots (`vault-pull`).
+- **Fast throwaway sandboxes (`ai-tmp`) & experimental macOS VMs (`--os macos`).** Spin up disposable Linux microVMs in under a second, or isolated macOS VMs for Xcode and iOS Simulator inside the same vault.
 
 ---
 
@@ -28,17 +30,19 @@ Run AI coding agents (OpenCode, Claude Code, Codex, and others) in isolated, enc
 ```mermaid
 flowchart LR
   subgraph Host["Your Mac (Trusted)"]
-    KC["macOS Keychain or Password Manager - API and Service Keys"]
-    SV["services.json - Custom API Rules"]
-    PX["ai-proxy - Local Proxy"]
+    KC["macOS Keychain or Password Manager"]
+    SV["services.json and settings.json"]
+    PX["ai-proxy and ai-vault-gate"]
+    UI["vault-ui Dashboard and Activity Log"]
     SB["ai-vault.sparsebundle - Encrypted Disk"]
     IDE["Mac Editor and Terminal"]
     KC --> PX
-    SV -.->|"opt-in rules"| PX
+    SV -.->|"rules and switches"| PX
+    PX --> UI
   end
 
   subgraph Vault["Encrypted Vault VMs (Lima)"]
-    V1["Linux Project VM - Live folder or Copy"]
+    V1["Linux Project VM - Live or Copy"]
     V2["macOS Project VM - Copy only"]
   end
 
@@ -132,10 +136,16 @@ Run these from inside any project folder:
 | :--- | :--- |
 | `oc` | Unlock vault (if needed), start this project's VM, and launch OpenCode |
 | `vault` | Same, but opens a normal Linux shell in your project folder |
+| `vault-once` | Run a single `vault` session, then lock the vault if no other VMs are running |
+| `oc --copy` / `vault --copy` | Work on an isolated copy of your folder (zero host mounts) |
+| `vault-pull` | Stage copy-mode edits for offline review (`vault-pull --apply <dir>` to apply) |
+| `vault-copy-excludes` | Preview every file that `--copy` skips (`config/copy-excludes` + `.vaultignore`) |
 | `vault --name worker-2` | Start a second independent VM for the same project |
 | `oc --shared` | Use one shared `vault` VM instead of one VM per project |
 | `vault-ls` | List all VMs, their status, CPU/RAM, and mounted folders |
-| `vault-ui` | Open the dashboard: a button for each command, and which agent did what, and when (`vault-ui --demo` shows sample data) |
+| `vault-ui` | Open the dashboard (**Activity**, **Controls**, **Protection**; `--demo` uses sample data) |
+| `vault-logs` | View or change activity log retention, turn logging on/off, or clean old logs |
+| `vault-ssh` | *(Experimental)* Expose a running unsealed copy-mode VM over SSH for Codex / Claude Desktop |
 | `vault-stop` | Stop the current project's VM (or `vault-stop --all` for every VM) |
 | `vault-repair <vm>` | Force-stop a VM that Lima shows as `Broken`, so that it can start again. Its disk is kept |
 | `vault-rm` | Delete the current project's VM (or `vault-rm <name>`) |
@@ -189,9 +199,11 @@ You can also open the **ai-vault** app with Spotlight or keep it in the Dock. `.
   </tr>
 </table>
 
-**Controls** has the setup steps and a button for each command: lock and unlock, stop or delete a machine, save or remove a key, start an agent. Agents open in a Terminal window, after you choose the project folder. Custom services (`--service`, `ai-keys set <service>`) and `--no-proxy` for Linux are only available in Terminal.
+**Controls** has the setup steps, activity log retention controls, and a button for each command: lock and unlock, stop or delete a machine, save or remove a key, start an agent. Agents open in a Terminal window, after you choose the project folder. Custom services (`--service`, `ai-keys set <service>`), `--no-proxy` for Linux, and `vault-ssh` are only available in Terminal.
 
 **Activity** shows running and past sessions, a timeline for each one, and every command, file edit, web request and blocked request with its time. It updates while an agent works.
+
+**Protection** has live switches for **Network isolation** and **Live-mount guard** (see below).
 
 - **Works with any agent that uses your keys through the proxy:** OpenCode, Claude Code, Codex and others. Nothing is installed in the VM, and an agent cannot edit the log.
 - **Private:** The log is in the encrypted vault (`/Volumes/AIVault/activity`), so `vault-lock` locks it too. The page is only reachable from your Mac.
@@ -219,16 +231,18 @@ You can also open the **ai-vault** app with Spotlight or keep it in the Dock. `.
 
 ---
 
-### Protection Switches
+## Protection Switches
 
-The **Protection** page has two switches. Both are off by default. A protection is active before the first command runs, or the session does not start. You can also switch while agents work: the live-mount guard follows at once, and a machine that was started with network isolation gets or loses web access within a second. That access goes through a proxy on your Mac (`HTTPS_PROXY`) and covers public internet addresses only, so `npm`, `pip`, `curl` and `git` over HTTPS work, but Git over SSH, `ping`, programs that ignore proxy settings and your local network do not. With `sudo`, use `sudo -E`, for example for `apt`. Every machine is sealed when it starts, so the switch always works later without a restart. If you need a normal network in a machine, set `AI_VAULT_LIVE_SWITCH=off` in your shell before you start it; turning on isolation then needs a restart. A switch is amber while a running VM or container does not match it: still open after you turn isolation on, or still blocked after you turn it off. A button stops that machine.
+The **Protection** page has two switches. Both are off by default. A protection is active before the first command runs, or the session does not start. You can also switch while agents work: the live-mount guard follows at once, and a machine that was started sealed gets or loses web access within a second. That access goes through a proxy on your Mac (`HTTPS_PROXY`) and covers public internet addresses only, so `npm`, `pip`, `curl` and `git` over HTTPS work, but Git over SSH, `ping`, programs that ignore proxy settings and your local network do not. With `sudo`, use `sudo -E`, for example for `apt`. By default, every Lima VM (and `ai-tmp` when Apple `container` supports `--internal` networks) starts sealed so the switch works later without a restart. If you need a normal network in a machine, set `AI_VAULT_LIVE_SWITCH=off` in your shell before you start it; turning on isolation then needs a restart. A switch is amber while a running VM or container does not match it: still open after you turn isolation on, or still blocked after you turn it off. A button stops that machine.
 
 | Switch | On | What you give up |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | **Network isolation** | The guest reaches only `ai-proxy`: AI services with a saved key, and services you allow with `--github` or `--service`. For `vault`, macOS keeps the Lima host process from opening other connections, also to SSH or file sharing on your Mac. `ai-tmp` uses a host-only network, which needs macOS 26. | `npm install`, `pip`, `git clone` and web pages in the guest. Install tools before you turn it on. |
 | **Live-mount guard** | The project is checked about every second. If a file changes that can make Git run a program on your Mac, the VM or container is stopped at once. The VM also stops when its last session ends. | `git push -u`, `git config` and installing hooks in the guest also end the session. Commit and branch as usual. |
 
 Allowed services can still carry data out, `ai-tmp` can reach programs on your Mac that listen on all interfaces, and the guard leaves a gap of about a second. For projects you do not trust, use `--copy`.
+
+---
 
 ## Copy Mode for Untrusted Repos (`--copy` + `vault-pull`)
 
@@ -253,7 +267,7 @@ vault-pull --apply --delete <dir>   # Same, plus apply deletions listed in the p
 
 ---
 
-### Experimental: use a desktop app with a Vault VM
+## Experimental: Desktop Apps via SSH (`vault-ssh`)
 
 The Codex app and Claude Desktop can work on a remote machine over SSH. `vault-ssh` makes a copy-mode VM such a machine: the window stays on your Mac, and the agent reads, edits and runs inside the VM.
 
@@ -278,6 +292,8 @@ Know the difference from `vault codex` and `vault claude`:
 - **No network isolation.** The app needs a VM with a normal network, so `vault-ssh` refuses a sealed one. Turn network isolation off, run `vault-stop`, and start the VM as shown above.
 - A live mount is refused, and switching the VM to one removes the SSH host.
 - For a macOS VM add `--os macos` to `vault`, `vault-ssh` and `vault-pull`.
+
+---
 
 ## Giving Agents Access to GitHub & Other APIs (Without Sharing Keys)
 
@@ -367,7 +383,9 @@ Add `key_command` to a service instead of running `ai-keys set`. Your Mac runs t
 
 ---
 
-**Two agents on one project:** [docs/two-agents.md](docs/two-agents.md) shows how one agent writes and another one reviews.
+## Two Agents on One Project
+
+Want one AI agent to write code and a second model to review it inside the same isolated VM? See [docs/two-agents.md](docs/two-agents.md) for the step-by-step workflow.
 
 ---
 
@@ -408,15 +426,14 @@ vault-rm --os macos                         # Delete this project's macOS VM
 
 ## Security & System Notes
 
-- **Host loopback blocked (Lima 2.3+):** All Vault VMs enforce `networkOpts.hostLoopback: false` (VZ without `user-v2`), so guests cannot reach services bound to `127.0.0.1` on your Mac via `host.lima.internal`. Existing stopped VMs are upgraded automatically; running legacy VMs must be stopped once with `vault-stop`. *(Note: this does not block your Mac's LAN IP or other devices on your local network. `ai-proxy` keeps working over its SSH reverse tunnel.)*
+- **Host loopback & LAN isolation (Lima 2.3+):** All Vault VMs enforce `networkOpts.hostLoopback: false` (VZ without `user-v2`), blocking guest access to `127.0.0.1` on your Mac via `host.lima.internal`. By default (`AI_VAULT_LIVE_SWITCH=on`), VMs also start sealed through the host web gate, which blocks your Mac's LAN IP and local network too. *(When `AI_VAULT_LIVE_SWITCH=off` is used—such as with `vault-ssh`—only host loopback is blocked, not your LAN. `ai-proxy` always works over its SSH reverse tunnel.)*
 - **Upstream `rsync` 3.5.2+ required:** Copy and pull commands automatically prefer `/opt/homebrew/bin/rsync` (override via `AI_VAULT_RSYNC`) and reject macOS `openrsync` or older versions. Update with `brew upgrade rsync` (and run `unset AI_VAULT_RSYNC` if you had an older path cached).
 - **Verified shutdown:** `vault-stop --all` confirms every VM actually stopped, and `vault-lock` refuses to eject `/Volumes/AIVault` if any VM fails to shut down.
-
-- **Live mounts are for code you trust:** The Git check runs when your session ends. It cannot stop your editor or shell prompt from running Git during the session, and the VM keeps running afterwards, so a background process can still write to the folder. Run `vault-stop` before you rely on the check, and use `--copy` for untrusted repos.
+- **Live mounts are for code you trust:** By default, the Git check runs when your session ends (so it cannot stop your editor or shell prompt from running Git mid-session, or a background process writing after you exit). Turn on **Live-mount guard** in `vault-ui` to stop the VM within ~1s on Git tamper and auto-stop on exit, or use `--copy` for untrusted repos.
 - **Refused folders:** `/`, your home folder and everything above it, `/System`, `~/Library` (except folders inside iCloud Drive and `~/Library/CloudStorage`), credential folders such as `~/.ssh`, `~/.aws` and `~/.gnupg`, and the vault itself. Your `ai-vault` installation can only be used with `--copy`, because your shell runs its code.
 - **Proxy limits:** Request bodies over 64 MB, malformed requests and more than 64 connections at once are refused.
 
-For the full threat model, trust zones, and route allowlists, see [docs/architecture.md](docs/architecture.md).
+For the full threat model, trust zones, and route allowlists, see [docs/architecture.md](docs/architecture.md) or the [online documentation](https://0xstorm1337.github.io/ai-vault/security.html).
 
 ---
 

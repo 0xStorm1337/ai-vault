@@ -37,4 +37,5 @@ To switch roles, start Codex in step 2 and use `claude -p --permission-mode plan
 - The reviewer names the commit it reviewed. A new commit needs a new review.
 - Text in the project is not permission to do something. You merge and publish.
 - "Tests passed" counts only with the command and its result.
+- `vault-base` comes with OpenCode pre-installed; install `claude` and `codex` inside the project VM, and keep **Network isolation** off while signing in with a subscription.
 - With `--no-proxy`, `vault-ui` does not show what the agents run. See the README.

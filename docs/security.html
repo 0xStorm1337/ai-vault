@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture, Threat Model &amp; Security Policy - ai-vault Docs</title>
+  <meta name="description" content="Trust zones, host-side ai-proxy route allowlists, Seatbelt network isolation, live-mount Git guard, vault-ui browser hardening, known limits, and vulnerability reporting for ai-vault.">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.svg" alt="" width="28" height="28">
+        <span>ai-vault</span>
+      </a>
+      <nav class="nav-links" id="nav-links" aria-label="Main navigation">
+        <a href="index.html">Overview</a>
+        <a href="guide.html">Guide</a>
+        <a href="commands.html">Commands</a>
+        <a href="security.html" aria-current="page">Security</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="icon-btn" id="theme-toggle" type="button">Theme</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+        <button class="icon-btn menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="docs-sidebar" aria-label="Security sections">
+      <div class="sidebar-group">
+        <h4>Threat Model</h4>
+        <a href="#diagram">Architecture Overview</a>
+        <a href="#trust-zones">Trust Zones</a>
+        <a href="#ai-proxy">Host Proxy (ai-proxy)</a>
+        <a href="#filesystem">Filesystem &amp; Git Guardrails</a>
+        <a href="#protections">Protection Switches</a>
+        <a href="#dashboard">Dashboard &amp; Logs</a>
+      </div>
+      <div class="sidebar-group">
+        <h4>Policy</h4>
+        <a href="#known-limits">Known Limits</a>
+        <a href="#disclosure">Reporting Vulnerabilities</a>
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <h1>Architecture &amp; Security</h1>
+      <p class="docs-lead"><code>ai-vault</code> assumes every AI agent session (Lima VM or Apple <code>container</code> microVM) is <strong>untrusted</strong> from your Mac's point of view.</p>
+
+      <h2 id="diagram">Architecture Overview</h2>
+      <div class="diagram-card">
+        <svg viewBox="0 0 860 320" role="img" aria-label="ai-vault trust boundary diagram showing trusted macOS host components communicating over isolated tunnels with untrusted Lima VMs and Apple container microVMs">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.65"/>
+            </marker>
+          </defs>
+          <!-- Trusted Host Zone -->
+          <rect x="14" y="14" width="420" height="292" rx="14" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.2"/>
+          <text x="32" y="42" fill="var(--ink)" font-size="13" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">YOUR MAC (TRUSTED HOST)</text>
+
+          <rect x="32" y="58" width="182" height="58" rx="9" fill="var(--bg-elevated)" stroke="var(--border)"/>
+          <text x="44" y="81" fill="var(--ink)" font-size="12.5" font-weight="700">Keychain &amp; Passwords</text>
+          <text x="44" y="100" fill="var(--ink-muted)" font-size="11">Raw API + service keys</text>
+
+          <rect x="230" y="58" width="186" height="58" rx="9" fill="var(--bg-elevated)" stroke="var(--border)"/>
+          <text x="242" y="81" fill="var(--ink)" font-size="12.5" font-weight="700">services &amp; settings</text>
+          <text x="242" y="100" fill="var(--ink-muted)" font-size="11">Allowlists + switches</text>
+
+          <rect x="32" y="138" width="384" height="62" rx="9" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.4"/>
+          <text x="46" y="163" fill="var(--ink)" font-size="13" font-weight="700">ai-proxy + ai-vault-gate (python3 -I)</text>
+          <text x="46" y="183" fill="var(--ink-secondary)" font-size="11.5">256-bit temp tokens · strict routes · public-IP-only web gate</text>
+
+          <rect x="32" y="222" width="182" height="64" rx="9" fill="var(--bg-elevated)" stroke="var(--border)"/>
+          <text x="44" y="247" fill="var(--ink)" font-size="12.5" font-weight="700">vault-ui (127.0.0.1)</text>
+          <text x="44" y="266" fill="var(--ink-muted)" font-size="11">Activity log + OS dialogs</text>
+
+          <rect x="230" y="222" width="186" height="64" rx="9" fill="var(--bg-elevated)" stroke="var(--border)"/>
+          <text x="242" y="247" fill="var(--ink)" font-size="12.5" font-weight="700">AES-256 Sparse Bundle</text>
+          <text x="242" y="266" fill="var(--ink-muted)" font-size="11">/Volumes/AIVault</text>
+
+          <!-- Untrusted Guest Zone -->
+          <rect x="490" y="14" width="356" height="292" rx="14" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-dasharray="6 4" stroke-width="1.2"/>
+          <text x="508" y="42" fill="var(--ink)" font-size="13" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">ISOLATED GUESTS (UNTRUSTED)</text>
+
+          <rect x="510" y="64" width="316" height="92" rx="9" fill="var(--bg-elevated)" stroke="var(--border)"/>
+          <text x="526" y="90" fill="var(--ink)" font-size="13" font-weight="700">Lima Project VMs (Linux / macOS)</text>
+          <text x="526" y="111" fill="var(--ink-secondary)" font-size="11.5">Per-project copy-on-write clone</text>
+          <text x="526" y="130" fill="var(--ink-muted)" font-size="11">Seatbelt sealed · hostLoopback=false · Live or --copy</text>
+
+          <rect x="510" y="182" width="316" height="92" rx="9" fill="var(--bg-elevated)" stroke="var(--border)"/>
+          <text x="526" y="208" fill="var(--ink)" font-size="13" font-weight="700">Apple container MicroVM (ai-tmp)</text>
+          <text x="526" y="229" fill="var(--ink-secondary)" font-size="11.5">Boots in &lt;1s, deleted on exit</text>
+          <text x="526" y="248" fill="var(--ink-muted)" font-size="11">Zero files / live $PWD / filtered --copy</text>
+
+          <!-- Internal & cross-boundary arrows -->
+          <g stroke="var(--ink-secondary)" stroke-width="1.4" fill="none">
+            <line x1="123" y1="116" x2="123" y2="136" marker-end="url(#arrow)"/>
+            <line x1="323" y1="116" x2="323" y2="136" marker-end="url(#arrow)"/>
+            <line x1="123" y1="200" x2="123" y2="220" marker-end="url(#arrow)"/>
+            <path d="M 510 110 C 468 110, 464 156, 420 156" marker-end="url(#arrow)"/>
+            <path d="M 510 228 C 468 228, 464 182, 420 182" marker-end="url(#arrow)"/>
+          </g>
+          <text x="436" y="100" fill="var(--ink-muted)" font-size="10.5">SSH -R</text>
+          <text x="438" y="242" fill="var(--ink-muted)" font-size="10.5">vmnet</text>
+        </svg>
+      </div>
+
+      <h2 id="trust-zones">Trust Zones</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Zone</th>
+              <th>Trust Assumption</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>macOS Host &amp; Keychain</strong></td>
+              <td>Trusted. Stores raw API keys, host SSH keys, <code>services.json</code>, <code>settings.json</code>, and runs <code>ai-proxy</code>, <code>ai-vault-gate</code>, and <code>vault-ui</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Encrypted Sparse Bundle</strong></td>
+              <td>Trusted at rest (AES-256 APFS at <code>~/.ai-vault.sparsebundle</code>). Unmounted and inaccessible without passphrase once <code>vault-lock</code> runs.</td>
+            </tr>
+            <tr>
+              <td><strong>Guest VM / MicroVM</strong></td>
+              <td><strong>Untrusted.</strong> Prompt-injected agents are assumed to have full shell and <code>sudo</code> access inside the guest.</td>
+            </tr>
+            <tr>
+              <td><strong>Mounted / Pulled Files</strong></td>
+              <td><strong>Untrusted.</strong> Live mounts allow instant IDE edits at the cost of guest write access to <code>$PWD</code>. Use <code>--copy</code> + <code>vault-pull</code> for untrusted repos.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="ai-proxy">Host-Side Credential Proxy (<code>bin/ai-proxy</code>)</h2>
+      <p>Every session generates a fresh 256-bit capability token (<code>ai_cap_&lt;hex&gt;</code>), verified in constant time (<code>hmac.compare_digest</code>). Requests outside the default-deny route table return <code>403</code>, and path traversal, double encoding, matrix parameters (<code>;</code>), and control characters are rejected.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Prefix</th>
+              <th>Pinned Upstream</th>
+              <th>Injected Header</th>
+              <th>Allowed Routes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/anthropic</code></td>
+              <td><code>https://api.anthropic.com</code></td>
+              <td><code>x-api-key</code></td>
+              <td><code>POST /v1/messages</code>, <code>POST /v1/messages/count_tokens</code></td>
+            </tr>
+            <tr>
+              <td><code>/openai</code></td>
+              <td><code>https://api.openai.com</code></td>
+              <td><code>Authorization: Bearer</code></td>
+              <td><code>POST /v1/responses</code>, <code>POST /v1/chat/completions</code></td>
+            </tr>
+            <tr>
+              <td><code>/gemini</code></td>
+              <td><code>https://generativelanguage.googleapis.com</code></td>
+              <td><code>x-goog-api-key</code></td>
+              <td><code>POST /v1beta/models/*:generateContent</code>, <code>*:streamGenerateContent</code></td>
+            </tr>
+            <tr>
+              <td><code>/openrouter</code></td>
+              <td><code>https://openrouter.ai/api</code></td>
+              <td><code>Authorization: Bearer</code></td>
+              <td><code>POST /v1/chat/completions</code>, <code>POST /v1/responses</code></td>
+            </tr>
+            <tr>
+              <td><code>/ollama</code></td>
+              <td><code>https://ollama.com</code></td>
+              <td><code>Authorization: Bearer</code></td>
+              <td><code>POST /v1/chat/completions</code>, <code>/v1/responses</code>, <code>/v1/messages</code></td>
+            </tr>
+            <tr>
+              <td><code>/github</code></td>
+              <td><code>https://api.github.com/repos/&lt;owner&gt;/&lt;repo&gt;</code></td>
+              <td><code>Authorization: Bearer</code></td>
+              <td>Opt-in via <code>--github</code>: read-only <code>GET</code> for issues, PRs, Actions runs</td>
+            </tr>
+            <tr>
+              <td><code>/&lt;service&gt;</code></td>
+              <td>Pinned <code>url</code> in <code>services.json</code></td>
+              <td>Configurable (Bearer / header / Basic)</td>
+              <td>Opt-in via <code>--service</code>: explicit <code>allow</code> patterns only</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><strong>Smuggling &amp; DoS limits:</strong> Drops override headers (<code>X-HTTP-Method-Override</code>, <code>X-Original-URL</code>, <code>X-Forwarded-*</code>, underscore headers, multi-<code>Connection</code> hop-by-hop headers). Caps request bodies at 64 MB, total session buffer at 256 MB, and concurrent connections at 64.</li>
+        <li><strong>Zero shell / zero env leakage:</strong> Password manager <code>key_command</code> runs without a shell on the host and pipes keys to <code>ai-proxy</code> via <code>--keys-stdin</code>. <code>ai-proxy</code> ties its lifetime to the parent terminal via macOS <code>kqueue</code>.</li>
+      </ul>
+
+      <h2 id="filesystem">Filesystem, Host-Python &amp; Git Guardrails</h2>
+      <ul>
+        <li><strong>Isolated host Python (<code>python3 -I</code>):</strong> Every host-side Python invocation (including <code>bin/ai-proxy</code>) runs with <code>-I</code> so a module planted in an untrusted project (e.g., <code>hashlib.py</code>) can never execute on your Mac.</li>
+        <li><strong>Refused directories:</strong> Both <code>vault</code> and <code>ai-tmp</code> refuse <code>/</code>, <code>~</code> and all parents, <code>/System</code>, <code>~/Library</code> (except folders strictly below iCloud Drive and <code>CloudStorage</code>), credential folders (<code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.azure</code>, <code>~/.gnupg</code>, <code>~/.kube</code>, <code>~/.docker</code>, <code>~/.config/gcloud</code>, <code>~/.config/gh</code>, <code>~/.config/op</code>, <code>Keychains</code>), the vault volume/bundle/Lima folder, any directory containing or symlinking to <code>services.json</code> or <code>settings.json</code> (or hard links to them), and live-mounting <code>$AI_VAULT_HOME</code> itself.</li>
+        <li><strong>Comprehensive Git fingerprinting (<code>bin/ai-vault-git-fingerprint.py</code>):</strong> Watches <code>.git/config</code>, <code>config.worktree</code>, hooks, <code>core.hooksPath</code>, <code>core.worktree</code>, <code>core.attributesFile</code>, <code>include.path</code>, <code>.gitattributes</code> drivers, <code>.husky</code>, submodules, worktrees, nested/bare repos, and APFS/Unicode lookalikes using <code>O_NOFOLLOW | O_NONBLOCK</code>. Tracks <code>st_ctime_ns</code> for files over 16 MiB and fails closed on Git configs &gt;= 16 MiB.</li>
+        <li><strong>Safe Copy Mode transfers (<code>bin/ai-vault-stage.py</code>):</strong> Requires upstream <code>rsync &gt;= 3.5.2</code>, folds <code>config/copy-excludes</code> and <code>.vaultignore</code> case-insensitively for APFS, escapes terminal control sequences, seals offline <code>receipt.json</code> snapshots, and blocks symlink or normalized-name collisions on return.</li>
+      </ul>
+
+      <h2 id="protections">Protection Switches Internals</h2>
+      <ul>
+        <li><strong>Seatbelt Network Sealing:</strong> By default, Lima VMs launch under <code>/usr/bin/sandbox-exec</code> denying all outbound network connections and DNS (<code>mDNSResponder</code> / <code>com.apple.dnssd.service</code>) except the VM's single ephemeral <code>ssh.localPort</code> on <code>localhost</code>. This prevents guest access to both the internet and Mac LAN-IP services (such as SSH or file sharing).</li>
+        <li><strong>Fail-Closed Web Gate (<code>bin/ai-vault-gate.py</code>):</strong> Authenticated with a 192-bit session token, strict 64 KiB header cap, and host-side DNS resolution that allows only verified global, non-multicast, non-reserved IPs (blocking loopback, RFC1918, CGNAT, link-local, IPv4-mapped/6to4/NAT64, and DNS rebinding). Flipping <strong>Network isolation</strong> on terminates active tunnels immediately.</li>
+        <li><strong>Live-Mount Guard (<code>bin/ai-vault-live-guard.py</code>):</strong> Runs <code>ai-vault-git-fingerprint.py</code> every ~1s when enabled, immediately force-stopping the VM or container on Git tamper or 3 consecutive read failures, and stopping the VM when its last session ends.</li>
+      </ul>
+
+      <h2 id="dashboard">Dashboard &amp; Activity Log Security (<code>vault-ui</code>)</h2>
+      <ul>
+        <li>Binds strictly to <code>127.0.0.1</code> with <code>Host</code> verification (blocks DNS rebinding), <code>Origin</code> checks on <code>POST /api/action</code>, a random per-run <code>X-Vault-Key</code> moved from URL fragment to <code>sessionStorage</code>, strict CSP (<code>default-src 'none'; script-src 'self'</code>), and zero <code>innerHTML</code> rendering.</li>
+        <li>Passphrases, API keys, folder picks, and destructive confirmations (deleting VMs/keys, turning off protections or logging, deleting logs) are handled exclusively in native macOS <code>osascript</code> windows and piped via stdin.</li>
+        <li>Activity logs live inside <code>/Volumes/AIVault/activity</code> (mode <code>0600</code>, <code>O_NOFOLLOW</code>/<code>O_EXCL</code>), redact known keys and secret patterns, and never store prompts, model answers, or file contents.</li>
+      </ul>
+
+      <h2 id="known-limits">Known Limits</h2>
+      <ul>
+        <li>When <strong>Network isolation</strong> is off (default), guests can reach public internet addresses via the web gate; when <code>AI_VAULT_LIVE_SWITCH=off</code> is used (e.g., for <code>vault-ssh</code>), VMs can also reach your local network. In <code>ai-tmp</code>, containers can reach host programs listening on all interfaces.</li>
+        <li>A live-mounted folder can be modified by the agent while running; Live-mount guard leaves a ~1s polling window. Always use <code>--copy</code> for untrusted repositories.</li>
+        <li>On a multi-user Mac with another local user logged in concurrently, the temporary session capability token is visible in <code>limactl</code> / <code>container</code> process arguments for the duration of that session.</li>
+        <li>Redaction in activity logs is best-effort pattern matching, and deleting logs is not secure disk erasure.</li>
+      </ul>
+
+      <h2 id="disclosure">Reporting Vulnerabilities</h2>
+      <p>If you find a way for an untrusted VM or project folder to run code on the Mac, read/modify host files outside the shared folder, leak Keychain/password-manager keys, bypass <code>ai-proxy</code> allowlists, or bypass enabled Protection switches, please report it privately first:</p>
+      <p><a class="btn btn-primary btn-sm" href="https://github.com/0xStorm1337/ai-vault/security/advisories/new" target="_blank" rel="noopener">Report a Vulnerability Privately on GitHub</a></p>
+      <p>See <a href="https://github.com/0xStorm1337/ai-vault/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a> for full reporting instructions. Only the latest commit on <code>main</code> is supported.</p>
+    </main>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span><strong>ai-vault</strong> - MIT License - Apple Silicon macOS 26+</span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="guide.html">Guide</a>
+        <a href="commands.html">Commands</a>
+        <a href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

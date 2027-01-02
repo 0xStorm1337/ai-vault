@@ -38,7 +38,10 @@ fi
 brew_bin="${AI_VAULT_BREW_BIN:-/opt/homebrew/bin}"
 ready=1
 for tool in limactl container jq rsync; do [[ -x "$brew_bin/$tool" ]] || ready=0; done
-grep -Fqs "source \"$code/shell/ai-sandbox.zsh\"" "$HOME/.zshrc" || ready=0
+if ! grep -Fqs "source '$code/shell/ai-sandbox.zsh'" "$HOME/.zshrc" &&
+   ! grep -Fqs "source \"$code/shell/ai-sandbox.zsh\"" "$HOME/.zshrc"; then
+  ready=0
+fi
 
 log "ready: $ready"
 if (( ! ready )); then

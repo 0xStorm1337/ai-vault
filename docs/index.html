@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ai-vault - Isolated, Encrypted VMs for AI Coding Agents on Apple Silicon</title>
+  <meta name="description" content="Run OpenCode, Claude Code, Codex, and other AI coding agents inside encrypted Lima VMs and throwaway Apple container microVMs on Apple Silicon without exposing your home folder, SSH keys, or raw API keys.">
+  <meta property="og:title" content="ai-vault - Encrypted Mac VMs for AI Coding Agents">
+  <meta property="og:description" content="Isolate AI coding agents on Apple Silicon with an AES-256 vault disk, host-side API key proxy, live network isolation, and local activity dashboard.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://0xstorm1337.github.io/ai-vault/assets/vault-ui-activity-dark.png">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.svg" alt="" width="28" height="28">
+        <span>ai-vault</span>
+      </a>
+      <nav class="nav-links" id="nav-links" aria-label="Main navigation">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="guide.html">Guide</a>
+        <a href="commands.html">Commands</a>
+        <a href="security.html">Security</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="icon-btn" id="theme-toggle" type="button">Theme</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+        <button class="icon-btn menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="hero-header">
+          <h1>Run AI coding agents inside encrypted Mac VMs.</h1>
+          <p class="hero-lead">
+            Give OpenCode, Claude Code, Codex, and other agents full shell power inside isolated Apple Silicon virtual machines, while keeping your home folder, SSH keys, local network, and raw API keys safely on your Mac.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="guide.html">Get Started</a>
+            <a class="btn btn-secondary" href="commands.html">Command Reference</a>
+            <a class="btn btn-secondary" href="security.html">Threat Model</a>
+          </div>
+          <div class="install-bar" role="region" aria-label="Quick install command">
+            <code><span class="prompt">$</span>git clone https://github.com/0xStorm1337/ai-vault.git &amp;&amp; cd ai-vault &amp;&amp; ./install.sh</code>
+            <button class="copy-inline" type="button" data-copy data-copy-text="git clone https://github.com/0xStorm1337/ai-vault.git && cd ai-vault && ./install.sh">Copy</button>
+          </div>
+          <div class="hero-meta">
+            <span>Apple Silicon (macOS 26+)</span>
+            <span>AES-256 APFS Vault Disk</span>
+            <span>Zero Python Dependencies</span>
+            <span>MIT Licensed</span>
+          </div>
+        </div>
+
+        <div class="showcase">
+          <div class="showcase-bar">
+            <div class="segmented" role="tablist" aria-label="Dashboard preview views" data-tabs="showcase">
+              <button type="button" role="tab" aria-selected="true" data-target="view-demo">Walkthrough</button>
+              <button type="button" role="tab" aria-selected="false" data-target="view-activity">Activity</button>
+              <button type="button" role="tab" aria-selected="false" data-target="view-controls">Controls</button>
+            </div>
+            <span class="showcase-caption">Local dashboard on <code>127.0.0.1</code> - try anytime with <code>vault-ui --demo</code></span>
+          </div>
+          <div class="showcase-frame">
+            <div id="view-demo" data-tab-panel="showcase">
+              <img src="assets/vault-ui-demo.gif" alt="Animated walkthrough of the vault-ui dashboard showing Activity overview, session timeline, blocked proxy calls, Controls, and Light/Dark mode">
+            </div>
+            <div id="view-activity" data-tab-panel="showcase" hidden>
+              <img src="assets/vault-ui-activity-dark.png" data-dark="assets/vault-ui-activity-dark.png" data-light="assets/vault-ui-activity-light.png" alt="vault-ui Activity view showing running sessions, action timeline, files changed, and blocked requests">
+            </div>
+            <div id="view-controls" data-tab-panel="showcase" hidden>
+              <img src="assets/vault-ui-controls-dark.png" data-dark="assets/vault-ui-controls-dark.png" data-light="assets/vault-ui-controls-light.png" alt="vault-ui Controls view showing guided vault setup, Keychain keys, virtual machines, and agent launchers">
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <p class="section-eyebrow">Architecture</p>
+        <h2 class="section-title">Three layers between the agent and your Mac</h2>
+        <p class="section-sub">Every guest VM or microVM is treated as untrusted. Credentials, audit logs, and network policy live strictly on the macOS host.</p>
+
+        <div class="pillars">
+          <article class="pillar">
+            <span class="pillar-num">01 / STORAGE &amp; WORKSPACES</span>
+            <h3>Encrypted Vault &amp; Scoped Files</h3>
+            <p>All persistent VMs live inside an AES-256 encrypted APFS sparse bundle (<code>~/.ai-vault.sparsebundle</code>). Lock it with <code>vault-lock</code> when done.</p>
+            <ul>
+              <li>Per-project Lima VMs cloned copy-on-write in seconds</li>
+              <li>Refuses <code>/</code>, <code>~</code>, <code>/System</code>, <code>~/Library</code>, and credential folders</li>
+              <li>Copy Mode (<code>--copy</code>) gives zero host mounts with offline <code>vault-pull</code> review</li>
+            </ul>
+          </article>
+
+          <article class="pillar">
+            <span class="pillar-num">02 / CREDENTIALS</span>
+            <h3>Host-Side Key Proxy</h3>
+            <p><code>ai-proxy</code> loads API keys from macOS Keychain or your password manager (1Password, Proton Pass, KeePassXC) and never passes raw keys into any VM.</p>
+            <ul>
+              <li>Fresh 256-bit temporary session token per run</li>
+              <li>Default-deny route allowlists for Anthropic, OpenAI, Gemini, OpenRouter, Ollama Cloud</li>
+              <li>Opt-in scoped <code>--github owner/repo</code> and custom HTTPS <code>--service</code> rules</li>
+            </ul>
+          </article>
+
+          <article class="pillar">
+            <span class="pillar-num">03 / VISIBILITY &amp; GUARDRAILS</span>
+            <h3>Live Protection &amp; Audit UI</h3>
+            <p><code>vault-ui</code> runs locally on <code>127.0.0.1</code> to record every command, file edit, web call, and blocked request outside the guest's reach.</p>
+            <ul>
+              <li><strong>Network isolation:</strong> Seatbelt sandbox blocks LAN &amp; Mac SSH; toggle web access live</li>
+              <li><strong>Live-mount guard:</strong> Stops VMs within ~1s if <code>.git</code> hooks or config are tampered with</li>
+              <li>Native macOS dialogs for passphrases, API keys, and destructive confirmations</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <p class="section-eyebrow">Workflows</p>
+        <h2 class="section-title">One toolkit from quick sandboxes to Xcode VMs</h2>
+        <p class="section-sub">Pick the isolation level that matches how much you trust the repository.</p>
+
+        <div class="workflow-wrap">
+          <div class="workflow-tabs" role="tablist" aria-label="Workflow examples" data-tabs="workflows">
+            <button class="workflow-tab" type="button" role="tab" aria-selected="true" data-target="wf-daily">
+              <strong>Everyday Coding</strong>
+              <span>Live mount + IDE sync</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" aria-selected="false" data-target="wf-copy">
+              <strong>Untrusted Repos</strong>
+              <span>Zero host mounts + review</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" aria-selected="false" data-target="wf-tmp">
+              <strong>Throwaway MicroVM</strong>
+              <span>Sub-second Apple container</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" aria-selected="false" data-target="wf-ssh">
+              <strong>Desktop Apps (SSH)</strong>
+              <span>Codex &amp; Claude Desktop</span>
+            </button>
+            <button class="workflow-tab" type="button" role="tab" aria-selected="false" data-target="wf-macos">
+              <strong>macOS VMs (Xcode)</strong>
+              <span>Experimental Apple guest</span>
+            </button>
+          </div>
+
+          <div>
+            <div class="workflow-panel" id="wf-daily" data-tab-panel="workflows">
+              <h3>Fast live-mount development with host guardrails</h3>
+              <p>Run from any project folder. Your Mac editor stays in sync while only that single directory is mounted and your API keys remain in macOS Keychain.</p>
+              <div class="code-block">
+                <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>cd ~/code/my-app
+oc                    <span class="c"># Unlock vault, boot project VM, launch OpenCode</span>
+vault                 <span class="c"># Or open a Linux shell inside the same VM</span>
+vault-once            <span class="c"># Single session: auto-lock if no other VMs run</span>
+vault-lock            <span class="c"># Verify all VMs stopped, then lock &amp; encrypt disk</span></pre>
+              </div>
+              <div class="workflow-notes">
+                <strong>Git tamper protection:</strong> Every live session fingerprints <code>.git/config</code>, hooks, <code>core.hooksPath</code>, submodules, worktrees, and <code>.gitattributes</code>. Turn on <strong>Live-mount guard</strong> in <code>vault-ui</code> to stop the VM immediately on tamper.
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-copy" data-tab-panel="workflows" hidden>
+              <h3>Copy Mode: zero host mounts for untrusted code</h3>
+              <p>Secrets and build caches (<code>.env*</code>, <code>.ssh/</code>, <code>.aws/</code>, <code>.git/hooks/</code>, <code>node_modules/</code>, plus <code>.vaultignore</code>) are skipped automatically. Review every diff offline before touching your Mac folder.</p>
+              <div class="code-block">
+                <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>oc --copy                           <span class="c"># Copy repo once; later runs keep guest edits</span>
+vault-pull                          <span class="c"># Stage changes into .vault-pull-XXXXXXXX/</span>
+vault-pull --apply .vault-pull-...  <span class="c"># Verify receipt &amp; apply safely offline</span>
+vault-pull --apply --delete &lt;dir&gt;   <span class="c"># Same, plus apply reviewed deletions</span></pre>
+              </div>
+              <div class="workflow-notes">
+                <strong>Fail-closed transfers:</strong> <code>vault-pull</code> requires upstream <code>rsync &gt;= 3.5.2</code>, seals a <code>receipt.json</code> hash, checks host baseline drift, and refuses disguised <code>.git</code> or <code>.vaultignore</code> collisions.
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-tmp" data-tab-panel="workflows" hidden>
+              <h3>Throwaway Linux microVMs in under a second</h3>
+              <p>Powered by Apple's native <code>container</code> runtime. Everything vanishes the moment you quit, with no persistent vault required.</p>
+              <div class="code-block">
+                <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>ai-tmp                <span class="c"># Pure sandbox with zero Mac files, deleted on exit</span>
+ai-tmp .              <span class="c"># Live-mount only current folder at /workspace</span>
+ai-tmp --copy         <span class="c"># Work on a filtered copy and preview diff on exit</span>
+ai-tmp --copy --apply <span class="c"># Validate and copy safe changes back on exit</span>
+ai-tmp shell          <span class="c"># Drop into bash instead of OpenCode</span></pre>
+              </div>
+              <div class="workflow-notes">
+                <strong>Safe return:</strong> If <code>--apply</code> hits a conflict or excluded path, your edited copy is preserved and its temporary directory is printed so nothing is lost.
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-ssh" data-tab-panel="workflows" hidden>
+              <h3>Connect Codex Desktop or Claude Desktop over SSH</h3>
+              <p>Experimental <code>vault-ssh</code> publishes a managed SSH alias for a running copy-mode VM with agent and X11 forwarding disabled.</p>
+              <div class="code-block">
+                <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre><span class="c"># Start an unsealed copy-mode VM and publish its SSH host</span>
+AI_VAULT_LIVE_SWITCH=off vault --copy --no-proxy true
+vault-ssh
+vault-pull            <span class="c"># Review and pull changes back when done</span>
+vault-ssh --remove    <span class="c"># Remove the managed SSH alias</span></pre>
+              </div>
+              <div class="workflow-notes">
+                <strong>Trust note:</strong> Desktop apps sign in inside the VM (bypassing <code>ai-proxy</code> and <code>vault-ui</code>), and Claude Desktop SSH allows remote tools to act on your account. Use only for trusted repositories.
+              </div>
+            </div>
+
+            <div class="workflow-panel" id="wf-macos" data-tab-panel="workflows" hidden>
+              <h3>Experimental macOS project VMs for Xcode &amp; iOS Simulator</h3>
+              <p>Clone isolated macOS guests from a clean <code>vault-base-macos</code> template inside your encrypted vault. Always runs in copy mode with zero host mounts.</p>
+              <div class="code-block">
+                <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>vault-init-base --os macos          <span class="c"># 2-step clean macOS template setup</span>
+vault --os macos --no-proxy claude  <span class="c"># Run Claude Code inside macOS guest</span>
+vault-pull --os macos               <span class="c"># Pull &amp; review snapshot from ~/workspace</span>
+vault-stop --os macos               <span class="c"># Stop this project's macOS VM</span></pre>
+              </div>
+              <div class="workflow-notes">
+                <strong>Planning:</strong> Recommended for 32 GB+ Macs with a <code>--size 300g</code> vault disk. Keep <code>vault-base-macos</code> free of iCloud sign-ins and signing certificates.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <p class="section-eyebrow">Trust Boundaries</p>
+        <h2 class="section-title">What the agent can and cannot reach</h2>
+        <p class="section-sub">Clear, honest guarantees with no security theater. Full details in the <a href="security.html">Architecture &amp; Threat Model</a>.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Resource</th>
+                <th>Default Live VM</th>
+                <th>Copy Mode (<code>--copy</code>)</th>
+                <th>Network Isolation On</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Home folder, <code>~/.ssh</code>, <code>~/.aws</code>, <code>~/Library</code></strong></td>
+                <td><span class="tag tag-ok">Blocked</span></td>
+                <td><span class="tag tag-ok">Blocked</span></td>
+                <td><span class="tag tag-ok">Blocked</span></td>
+              </tr>
+              <tr>
+                <td><strong>Raw API &amp; Service Keys (Keychain / 1Password)</strong></td>
+                <td><span class="tag tag-ok">Host-only (<code>ai-proxy</code>)</span></td>
+                <td><span class="tag tag-ok">Host-only (<code>ai-proxy</code>)</span></td>
+                <td><span class="tag tag-ok">Host-only (<code>ai-proxy</code>)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Current Project Folder on Mac</strong></td>
+                <td><span class="tag tag-warn">Live mount + Git check</span></td>
+                <td><span class="tag tag-ok">Untouched until <code>vault-pull</code></span></td>
+                <td><span class="tag tag-info">Depends on Live / Copy</span></td>
+              </tr>
+              <tr>
+                <td><strong>Mac <code>127.0.0.1</code>, Mac LAN IP &amp; Local Network</strong></td>
+                <td><span class="tag tag-ok">Blocked (sealed gate)</span></td>
+                <td><span class="tag tag-ok">Blocked (sealed gate)</span></td>
+                <td><span class="tag tag-ok">Blocked (Seatbelt)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Public Internet (<code>npm</code>, <code>pip</code>, <code>git clone</code>)</strong></td>
+                <td><span class="tag tag-warn">Allowed via web gate</span></td>
+                <td><span class="tag tag-warn">Allowed via web gate</span></td>
+                <td><span class="tag tag-ok">Blocked (<code>ai-proxy</code> only)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Activity Log &amp; <code>vault-ui</code> Controls</strong></td>
+                <td><span class="tag tag-ok">Host-only (<code>127.0.0.1</code>)</span></td>
+                <td><span class="tag tag-ok">Host-only (<code>127.0.0.1</code>)</span></td>
+                <td><span class="tag tag-ok">Host-only (<code>127.0.0.1</code>)</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tight">
+      <div class="container">
+        <h2 class="section-title">Ready to try it?</h2>
+        <p class="section-sub">Clone the repository, run <code>./install.sh</code>, or open <code>vault-ui --demo</code> to explore the dashboard before creating a vault.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="guide.html">Read the Setup Guide</a>
+          <a class="btn btn-secondary" href="commands.html">Browse All 17 Commands</a>
+          <a class="btn btn-secondary" href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">View Source on GitHub</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span><strong>ai-vault</strong> - MIT License - Apple Silicon macOS 26+</span>
+      <div class="footer-links">
+        <a href="guide.html">Guide</a>
+        <a href="commands.html">Commands</a>
+        <a href="security.html">Security &amp; Threat Model</a>
+        <a href="https://github.com/0xStorm1337/ai-vault/blob/main/SECURITY.md" target="_blank" rel="noopener">Security Policy</a>
+        <a href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

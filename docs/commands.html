@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Command &amp; Environment Reference - ai-vault Docs</title>
+  <meta name="description" content="Complete reference for all 17 ai-vault CLI commands, flags, environment variables, and RAM-based VM auto-sizing defaults.">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.svg" alt="" width="28" height="28">
+        <span>ai-vault</span>
+      </a>
+      <nav class="nav-links" id="nav-links" aria-label="Main navigation">
+        <a href="index.html">Overview</a>
+        <a href="guide.html">Guide</a>
+        <a href="commands.html" aria-current="page">Commands</a>
+        <a href="security.html">Security</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="icon-btn" id="theme-toggle" type="button">Theme</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+        <button class="icon-btn menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="docs-sidebar" aria-label="Reference sections">
+      <div class="sidebar-group">
+        <h4>Command Reference</h4>
+        <a href="#cli-commands">All 17 Commands</a>
+        <a href="#env-vars">Environment Variables</a>
+        <a href="#auto-sizing">VM Auto-Sizing</a>
+      </div>
+      <div class="sidebar-group">
+        <h4>Quick Links</h4>
+        <a href="guide.html">Setup &amp; Workflows</a>
+        <a href="security.html">Security &amp; Threat Model</a>
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <h1>Command &amp; Config Reference</h1>
+      <p class="docs-lead">Every shell command exported by <code>shell/ai-sandbox.zsh</code>, plus configuration environment variables. Press <code>/</code> anywhere on this page to filter.</p>
+
+      <h2 id="cli-commands">CLI Commands</h2>
+      <div class="filter-bar">
+        <input class="search-input" id="cmd-search" type="search" placeholder="Filter 17 commands, flags, or descriptions... (press /)" aria-label="Filter commands">
+        <div class="chip-row" role="group" aria-label="Command categories">
+          <button class="chip" type="button" data-cat="all" aria-pressed="true">All (17)</button>
+          <button class="chip" type="button" data-cat="vm" aria-pressed="false">VMs</button>
+          <button class="chip" type="button" data-cat="copy" aria-pressed="false">Copy &amp; Pull</button>
+          <button class="chip" type="button" data-cat="ui" aria-pressed="false">UI &amp; Logs</button>
+          <button class="chip" type="button" data-cat="keys" aria-pressed="false">Keys</button>
+          <button class="chip" type="button" data-cat="tmp" aria-pressed="false">MicroVM &amp; SSH</button>
+        </div>
+      </div>
+
+      <div class="cmd-grid" id="cmd-grid">
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault [--os linux|macos] [--copy] [--refresh-copy] [--shared] [--project] [--name &lt;vm&gt;] [--rebind] [--no-proxy] [--github &lt;owner/repo&gt;] [--service &lt;name&gt;]... [--] [cmd...]</div>
+          <p>Unlocks the encrypted vault if needed, clones or starts this project's Lima VM (<code>p-&lt;slug&gt;-&lt;hash&gt;</code> or <code>m-</code> for macOS), starts <code>ai-proxy</code> and the live-switchable web gate, and opens a shell (or runs <code>cmd</code>).</p>
+          <div class="code-block">
+            <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>vault                              <span class="c"># Live-mount shell in project VM</span>
+vault --copy --github owner/repo   <span class="c"># Copy mode + read-only GitHub API</span>
+vault --name worker-2 claude       <span class="c"># Second independent VM for this repo</span></pre>
+          </div>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">oc</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">oc [--copy] [--refresh-copy] [--shared] [--project] [--rebind] [--no-proxy] [--os linux|macos] [--name &lt;vm&gt;] [--github &lt;owner/repo&gt;] [--service &lt;name&gt;]... [opencode-args...]</div>
+          <p>Shortcut for launching OpenCode inside the project VM. Automatically passes <code>OPENCODE_CONFIG_CONTENT</code> and injects <code>--standalone</code> when proxy or web-gate env vars are active so OpenCode never reuses a stale session token.</p>
+          <div class="code-block">
+            <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>oc                                 <span class="c"># OpenCode in project VM (live mount)</span>
+oc --copy                          <span class="c"># OpenCode on isolated copy</span>
+oc --shared                        <span class="c"># Use shared 'vault' VM</span></pre>
+          </div>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-once</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-once [same flags &amp; args as vault]</div>
+          <p>Single-session convenience wrapper: runs <code>vault "$@"</code>, preserves its exit code, and automatically runs <code>vault-lock</code> when you exit if no other VMs are running. Skips locking on <code>-h</code>/<code>--help</code>.</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-ls</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-ls</div>
+          <p>Lists all Lima VMs inside <code>$AI_VAULT_LIMA</code> with their status (<code>Running</code>, <code>Stopped</code>, <code>Broken</code>), CPU, RAM, disk size, and mounted folder.</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-stop</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-stop [--os linux|macos] [vm] | vault-stop --all</div>
+          <p>Stops the current project's VM, a named VM, or every running VM (<code>--all</code> verifies every single instance reaches <code>Stopped</code> and reports any <code>Broken</code> VM).</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-repair</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-repair &lt;vm&gt;</div>
+          <p>Force-stops a VM that Lima reports as <code>Broken</code> (for example after an unexpected disk eject) so it can start again cleanly. Refuses to touch healthy VMs and keeps the VM's disk intact.</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-rm</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-rm [--os linux|macos] [--force|-f] [vm]</div>
+          <p>Stops and deletes a VM (default: current project VM) and removes any managed <code>vault-ssh</code> alias. Golden templates (<code>vault-base</code>, <code>vault-base-macos</code>) are protected unless <code>--force</code> is explicitly passed.</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-lock</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-lock</div>
+          <p>Runs <code>vault-stop --all</code>, confirms every VM reached <code>Stopped</code>, and ejects <code>/Volumes/AIVault</code> so the sparse bundle is locked and encrypted at rest. Refuses to eject if any VM fails to stop.</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-init-base</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-init-base [--os linux|macos]</div>
+          <p>Provisions the golden template VM: Ubuntu 24.04 + Rosetta + Node + OpenCode v2 for <code>linux</code> (<code>vault-base</code>), or the 2-step clean macOS template for <code>macos</code> (<code>vault-base-macos</code>).</p>
+        </article>
+
+        <article class="cmd-card" data-category="vm">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-upgrade</span>
+            <span class="tag tag-info">VMs</span>
+          </div>
+          <div class="cmd-synopsis">vault-upgrade [--os macos]</div>
+          <p>Updates packages and OpenCode inside <code>vault-base</code> and rebuilds the <code>ai-ephemeral</code> container image with <code>--no-cache</code>. Automatically skips macOS base VMs.</p>
+        </article>
+
+        <article class="cmd-card" data-category="copy">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-pull</span>
+            <span class="tag tag-ok">Copy &amp; Pull</span>
+          </div>
+          <div class="cmd-synopsis">vault-pull [--os linux|macos] [--name &lt;vm&gt;] [--shared] [stage-dir] | vault-pull --apply [--delete] &lt;stage-dir&gt;</div>
+          <p>Pulls copy-mode edits from the VM into a private stage directory (<code>.vault-pull-XXXXXXXX/</code>) with <code>files/</code>, <code>preview.txt</code>, and a cryptographic <code>receipt.json</code>. <code>--apply</code> validates the receipt, host baseline, and APFS/Unicode collision checks offline before updating your Mac folder.</p>
+        </article>
+
+        <article class="cmd-card" data-category="copy">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-copy-excludes</span>
+            <span class="tag tag-ok">Copy &amp; Pull</span>
+          </div>
+          <div class="cmd-synopsis">vault-copy-excludes [--count]</div>
+          <p>Runs an rsync dry-run against <code>$PWD</code> and prints every file or directory that <code>--copy</code> will exclude via <code>config/copy-excludes</code> and <code>.vaultignore</code> (or just the count with <code>--count</code>).</p>
+        </article>
+
+        <article class="cmd-card" data-category="ui">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-ui</span>
+            <span class="tag tag-info">UI &amp; Logs</span>
+          </div>
+          <div class="cmd-synopsis">vault-ui [--demo] [--no-open] [--port &lt;port&gt;]</div>
+          <p>Opens the local <code>127.0.0.1</code> dashboard (<strong>Activity</strong>, <strong>Controls</strong>, <strong>Protection</strong>). Use <code>--demo</code> to preview with realistic sample data before creating a vault. Stops automatically 15 minutes after the vault is locked and idle.</p>
+        </article>
+
+        <article class="cmd-card" data-category="ui">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-logs</span>
+            <span class="tag tag-info">UI &amp; Logs</span>
+          </div>
+          <div class="cmd-synopsis">vault-logs [status | on | off | keep &lt;1|7|30|forever&gt; | preview [--all] | clean [--all]]</div>
+          <p>Manages activity log recording and retention in <code>~/.config/ai-vault/settings.json</code>. Uses <code>dir_fd</code> + <code>O_NOFOLLOW</code> so symlinks are never traversed, and never deletes active sessions.</p>
+        </article>
+
+        <article class="cmd-card" data-category="keys">
+          <div class="cmd-head">
+            <span class="cmd-name">ai-keys</span>
+            <span class="tag tag-warn">Keys</span>
+          </div>
+          <div class="cmd-synopsis">ai-keys &lt;list|ls|set|rm|delete&gt; [anthropic|openai|gemini|openrouter|ollama|github|&lt;service&gt;]</div>
+          <p>Stores, lists, or removes API and custom service tokens in macOS Keychain under <code>ai-sandbox:&lt;ENV_VAR&gt;</code>. Reads secrets via hidden stdin (never CLI args; supports 1-1000 printable ASCII characters).</p>
+        </article>
+
+        <article class="cmd-card" data-category="tmp">
+          <div class="cmd-head">
+            <span class="cmd-name">ai-tmp</span>
+            <span class="tag tag-ok">MicroVM &amp; SSH</span>
+          </div>
+          <div class="cmd-synopsis">ai-tmp [. | --copy] [--apply] [--no-proxy] [shell] [args...]</div>
+          <p>Starts a disposable Apple <code>container</code> microVM (<code>ai-ephemeral</code>) that is deleted on exit. Default has zero Mac files; <code>.</code> live-mounts <code>$PWD</code>; <code>--copy</code> copies filtered files and prints an escaped diff on exit; <code>--apply</code> copies safe changes back automatically.</p>
+        </article>
+
+        <article class="cmd-card" data-category="tmp">
+          <div class="cmd-head">
+            <span class="cmd-name">vault-ssh</span>
+            <span class="tag tag-warn">MicroVM &amp; SSH</span>
+          </div>
+          <div class="cmd-synopsis">vault-ssh [--os linux|macos] [--name &lt;vm&gt;] [--remove]</div>
+          <p><em>Experimental.</em> Writes a managed <code>0600</code> SSH host snippet in <code>~/.ssh/ai-vault/&lt;vm&gt;.config</code> (with <code>ForwardAgent no</code>, <code>ForwardX11 no</code>, and a locked-vault fallback) for a running, unsealed copy-mode VM so Codex Desktop or Claude Desktop can connect.</p>
+        </article>
+      </div>
+      <div class="empty-state" id="cmd-empty" hidden>No matching commands found. Clear your search or switch back to <strong>All</strong>.</div>
+
+      <h2 id="env-vars">Environment Variables</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Variable</th>
+              <th>Default</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>AI_VAULT_BUNDLE</code></td>
+              <td><code>~/.ai-vault.sparsebundle</code></td>
+              <td>Path to the encrypted APFS sparse bundle</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_VOL</code></td>
+              <td><code>/Volumes/AIVault</code></td>
+              <td>Mount point of the unlocked vault volume</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_LIMA</code></td>
+              <td><code>$AI_VAULT_VOL/lima</code></td>
+              <td><code>LIMA_HOME</code> directory inside the encrypted vault</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_MODE</code></td>
+              <td><code>project</code></td>
+              <td>Default VM mode: <code>project</code> (one VM per repo) or <code>shared</code> (one shared VM)</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_LIVE_SWITCH</code></td>
+              <td><code>on</code></td>
+              <td><code>on</code> starts VMs sealed behind the web gate for instant toggling; set <code>off</code> for normal non-proxy networking or <code>vault-ssh</code></td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_ACTIVITY</code></td>
+              <td><code>on</code></td>
+              <td>Set <code>off</code> to disable activity logging (and log pruning) for a single Terminal</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_SERVICES</code></td>
+              <td><code>~/.config/ai-vault/services.json</code></td>
+              <td>Custom HTTPS service definitions and <code>key_command</code> entries</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_SETTINGS</code></td>
+              <td><code>~/.config/ai-vault/settings.json</code></td>
+              <td>Protection switch and activity-log retention settings</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_RSYNC</code></td>
+              <td>Auto (prefers <code>/opt/homebrew/bin/rsync</code>)</td>
+              <td>Override upstream <code>rsync &gt;= 3.5.2</code> binary path</td>
+            </tr>
+            <tr>
+              <td><code>AI_VAULT_SIZE</code></td>
+              <td><code>150g</code></td>
+              <td>Disk size used when creating a vault from <code>vault-ui</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="auto-sizing">VM Auto-Sizing Defaults</h2>
+      <p>Resource limits automatically adapt to your Mac's physical memory and can be overridden via <code>AI_VAULT_CPUS</code>, <code>AI_VAULT_MEMORY</code>, <code>AI_VAULT_DISK</code>, <code>AI_TMP_CPUS</code>, and <code>AI_TMP_MEMORY</code>:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mac RAM</th>
+              <th>Linux Project VM</th>
+              <th>Throwaway <code>ai-tmp</code></th>
+              <th>Base Template (<code>vault-base</code>)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>64 GB+</strong></td>
+              <td>6 CPUs · 12 GiB RAM · 100 GiB disk</td>
+              <td>6 CPUs · 8 GiB RAM</td>
+              <td>6 CPUs · 12 GiB RAM · 100 GiB disk</td>
+            </tr>
+            <tr>
+              <td><strong>32 - 63 GB</strong></td>
+              <td>4 CPUs · 6 GiB RAM · 80 GiB disk</td>
+              <td>4 CPUs · 4 GiB RAM</td>
+              <td>6 CPUs · 12 GiB RAM · 100 GiB disk</td>
+            </tr>
+            <tr>
+              <td><strong>&lt; 32 GB</strong></td>
+              <td>4 CPUs · 4 GiB RAM · 60 GiB disk</td>
+              <td>4 CPUs · 4 GiB RAM</td>
+              <td>6 CPUs · 12 GiB RAM · 100 GiB disk</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span><strong>ai-vault</strong> - MIT License - Apple Silicon macOS 26+</span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="guide.html">Guide</a>
+        <a href="security.html">Security &amp; Threat Model</a>
+        <a href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

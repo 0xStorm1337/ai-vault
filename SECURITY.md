@@ -22,14 +22,15 @@ Test only on your own Mac, with your own accounts and keys. Remove real keys and
 - An agent that reads or changes files on the Mac outside the shared project folder
 - An API key from the Mac's Keychain or a password manager that reaches a VM
 - A request that gets past the route allowlist in `ai-proxy`
+- A guest bypassing **Network isolation** (or the sealed web gate's local-network block) or **Live-mount guard** when enabled
 - An agent that changes the activity log, or controls the dashboard
 
 ## Known limits
 
 These are documented, so they do not need a private report. Ideas for fixing them are welcome as normal issues:
 
-- VMs can reach the internet and your local network
-- A live-mounted folder can be changed by the agent. Git changes are reported when the session ends, not prevented
+- When **Network isolation** is off (the default), guests can reach public internet addresses through the web gate; when `AI_VAULT_LIVE_SWITCH=off` is used (for example with `vault-ssh`), VMs can also reach your local network. In `ai-tmp`, even with isolation on, containers can reach programs on your Mac listening on all interfaces
+- A live-mounted folder can be changed by the agent. By default, Git changes are reported when the session ends; with **Live-mount guard** enabled, the VM is stopped within ~1 second (leaving a ~1 second window). Use `--copy` for untrusted repos
 - Another user logged in to the same Mac can see the session's temporary proxy token
 
 See [docs/architecture.md](docs/architecture.md) for the full threat model.

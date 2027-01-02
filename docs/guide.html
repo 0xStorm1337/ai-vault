@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup Guide &amp; Workflows - ai-vault Docs</title>
+  <meta name="description" content="Step-by-step installation, encrypted vault setup, vault-ui dashboard, protection switches, copy mode, scoped APIs, password managers, vault-ssh, and macOS VMs for ai-vault.">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.svg" alt="" width="28" height="28">
+        <span>ai-vault</span>
+      </a>
+      <nav class="nav-links" id="nav-links" aria-label="Main navigation">
+        <a href="index.html">Overview</a>
+        <a href="guide.html" aria-current="page">Guide</a>
+        <a href="commands.html">Commands</a>
+        <a href="security.html">Security</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="icon-btn" id="theme-toggle" type="button">Theme</button>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+        <button class="icon-btn menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="docs-sidebar" aria-label="Guide sections">
+      <div class="sidebar-group">
+        <h4>Getting Started</h4>
+        <a href="#requirements">Requirements</a>
+        <a href="#install">Installation</a>
+        <a href="#setup">Vault &amp; API Keys Setup</a>
+      </div>
+      <div class="sidebar-group">
+        <h4>Core Features</h4>
+        <a href="#vault-ui">The ai-vault App (vault-ui)</a>
+        <a href="#protection">Protection Switches</a>
+        <a href="#copy-mode">Copy Mode &amp; vault-pull</a>
+        <a href="#ai-tmp">Throwaway MicroVMs</a>
+      </div>
+      <div class="sidebar-group">
+        <h4>Integrations &amp; Advanced</h4>
+        <a href="#apis">GitHub, APIs &amp; Password Managers</a>
+        <a href="#two-agents">Two Agents on One Project</a>
+        <a href="#vault-ssh">Desktop Apps via SSH</a>
+        <a href="#macos-vms">macOS Project VMs</a>
+        <a href="#testing">Running Tests</a>
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <h1>Setup Guide &amp; Workflows</h1>
+      <p class="docs-lead">Everything you need to install <code>ai-vault</code>, create your encrypted vault disk, connect your AI providers, and run agents safely on Apple Silicon.</p>
+
+      <h2 id="requirements">Requirements</h2>
+      <ul>
+        <li><strong>Apple Silicon Mac (<code>arm64</code>)</strong> running <strong>macOS 26+</strong></li>
+        <li><strong><a href="https://brew.sh" target="_blank" rel="noopener">Homebrew</a></strong> installed on your Mac</li>
+        <li><strong>Apple Rosetta</strong> (<code>./install.sh</code> starts its installation automatically if missing)</li>
+        <li><strong>Lima 2.3+</strong> and <strong>upstream <code>rsync</code> 3.5.2+</strong> (installed automatically by <code>./install.sh</code>; macOS's built-in <code>openrsync</code> is rejected)</li>
+        <li><em>Optional:</em> <strong>iTerm2</strong> for automatic background tinting and corner badges (<code>VAULT VM</code> / <code>EPHEMERAL</code>)</li>
+      </ul>
+
+      <h2 id="install">Installation</h2>
+      <h3>Install from Source (Recommended)</h3>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>git clone https://github.com/0xStorm1337/ai-vault.git
+cd ai-vault
+./install.sh
+source ~/.zshrc</pre>
+      </div>
+      <p><code>./install.sh</code> installs Lima, Apple <code>container</code>, <code>jq</code>, and upstream <code>rsync</code>, builds the <code>ai-ephemeral</code> microVM image, installs <code>~/Applications/ai-vault.app</code>, and adds a single quoted <code>source</code> block to <code>~/.zshrc</code>.</p>
+
+      <h3>Install with the Disk Image (DMG)</h3>
+      <p>If downloading a release <code>ai-vault.dmg</code>, verify its checksum with <code>SHA256SUMS</code> first, drag <strong>ai-vault</strong> into <code>/Applications</code>, and open it there. Because the app is not yet Apple-notarized, allow it under <strong>System Settings &gt; Privacy &amp; Security</strong>.</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>shasum -a 256 -c SHA256SUMS --ignore-missing
+<span class="c"># Build the same DMG/ZIP/SHA256SUMS locally from source:</span>
+packaging/build.sh 1.2.0</pre>
+      </div>
+
+      <h2 id="setup">Vault &amp; API Keys Setup</h2>
+      <h3>Option A: Guided Setup in the App</h3>
+      <p>Open <strong>ai-vault</strong> from Spotlight (or run <code>vault-ui</code>) and follow the 4 steps on the <strong>Controls</strong> tab: <strong>Create your vault</strong>, <strong>Unlock it</strong>, <strong>Set up the first virtual machine</strong>, and <strong>Add an API key</strong>. Passphrases and keys are always typed in native macOS windows, never in the browser page.</p>
+
+      <h3>Option B: Terminal Setup</h3>
+      <p>Create an AES-256 encrypted disk image (use <code>--size 300g</code> if you also plan to run macOS VMs) and initialize the golden Ubuntu base VM (<code>vault-base</code>):</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>diskutil image create blank --encrypt --format UDSB --size 150g \
+  --volumeName AIVault --fs APFS ~/.ai-vault.sparsebundle
+
+diskutil image attach ~/.ai-vault.sparsebundle
+vault-init-base</pre>
+      </div>
+      <p>Save your cloud API keys into macOS Keychain (they never enter any VM):</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>ai-keys set anthropic     <span class="c"># hidden stdin prompt (up to 1,000 ASCII chars)</span>
+ai-keys set openai
+ai-keys set gemini
+ai-keys set openrouter
+ai-keys set ollama        <span class="c"># Ollama Cloud (https://ollama.com/settings/keys)</span>
+ai-keys list</pre>
+      </div>
+
+      <h2 id="vault-ui">The ai-vault App (<code>vault-ui</code>)</h2>
+      <p>Launch the local dashboard anytime with <code>vault-ui</code> (or preview it with sample data before setup using <code>vault-ui --demo</code>). It binds strictly to <code>127.0.0.1</code> and organizes everything into three tabs:</p>
+      <ul>
+        <li><strong>Activity:</strong> Live and past sessions, multi-lane timelines (commands, file edits, reads/searches, web calls, blocked requests), token counts, changed Mac files, and Git warnings. Recorded on the host so guests cannot tamper with it.</li>
+        <li><strong>Controls:</strong> 4-step setup checklist, Keychain provider buttons, VM status table (Stop / Stop all / Repair / Delete), Activity log retention controls, and one-click Terminal launchers.</li>
+        <li><strong>Protection:</strong> Live toggles for <strong>Network isolation</strong> and <strong>Live-mount guard</strong>, plus amber mismatch warnings with instant Stop buttons for any running VM or container.</li>
+      </ul>
+
+      <h3>Activity Log Privacy &amp; Retention</h3>
+      <p>Logs are stored inside the encrypted vault (<code>/Volumes/AIVault/activity</code>, mode <code>0600</code>) and never store prompts, answers, file contents, or command output. Manage retention from <strong>Controls</strong> or via <code>vault-logs</code>:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>vault-logs                <span class="c"># Show current settings and stored count</span>
+vault-logs off            <span class="c"># Stop recording new sessions (protections stay active)</span>
+vault-logs keep 7         <span class="c"># Keep 1, 7, or 30 days, or forever</span>
+vault-logs preview        <span class="c"># List expired logs without deleting</span>
+vault-logs clean --all    <span class="c"># Delete all finished logs (asks confirmation)</span></pre>
+      </div>
+
+      <h2 id="protection">Protection Switches</h2>
+      <p>Both switches on the <strong>Protection</strong> page are off by default. Turning a switch <strong>off</strong> always requires a native macOS confirmation window, and a damaged <code>~/.config/ai-vault/settings.json</code> fails closed.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Switch</th>
+              <th>What it enforces</th>
+              <th>Trade-off</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Network isolation</strong></td>
+              <td>Guest can only reach <code>ai-proxy</code> (saved AI keys + opt-in <code>--github</code>/<code>--service</code>). Lima VMs are sandboxed to a single SSH port; <code>ai-tmp</code> uses a host-only <code>--internal</code> network.</td>
+              <td>Blocks <code>npm install</code>, <code>pip</code>, <code>git clone</code>, and web browsing. Install tools before toggling on, or flip off temporarily mid-session.</td>
+            </tr>
+            <tr>
+              <td><strong>Live-mount guard</strong></td>
+              <td>Checks Git control files every ~1 second during live-mount sessions. Immediately force-stops the VM/container on tamper, and stops the VM when the last session exits.</td>
+              <td><code>git push -u</code>, <code>git config</code>, and installing hooks inside the guest will also stop the session. Commits and branches work normally.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>Live switching without restarts:</strong> By default (<code>AI_VAULT_LIVE_SWITCH=on</code>), every Lima VM starts sealed behind the local web gate so you can toggle web access on/off in under a second without restarting. If a tool needs direct non-proxy networking (such as Git over SSH or <code>vault-ssh</code>), start the VM with <code>AI_VAULT_LIVE_SWITCH=off</code>.
+      </div>
+
+      <h2 id="copy-mode">Copy Mode &amp; <code>vault-pull</code></h2>
+      <p>For untrusted repositories or whenever you want <strong>zero host mounts</strong>, run your VM in Copy Mode. Your Mac folder stays completely untouched until you review and apply a snapshot:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>oc --copy                           <span class="c"># Copy repo once; subsequent runs reuse /workspace</span>
+vault-copy-excludes                 <span class="c"># Preview every file skipped by copy-excludes + .vaultignore</span>
+vault-pull                          <span class="c"># Stage changes into .vault-pull-XXXXXXXX/</span>
+vault-pull --apply &lt;stage-dir&gt;      <span class="c"># Verify receipt &amp; baseline, apply offline</span>
+vault-pull --apply --delete &lt;dir&gt;   <span class="c"># Same, plus apply reviewed deletions</span>
+vault --refresh-copy                <span class="c"># Archive old guest workspace and recopy (prompts REPLACE)</span></pre>
+      </div>
+      <ul>
+        <li><strong>Automatic secret exclusions:</strong> <code>config/copy-excludes</code> skips <code>.env*</code>, <code>.ssh/</code>, <code>.aws/</code>, <code>.kube/</code>, <code>.gnupg/</code>, <code>*.tfstate</code>, <code>.git/config</code>, <code>.git/hooks/</code>, private keys, and build artifacts case-insensitively for APFS.</li>
+        <li><strong>Project-specific ignores:</strong> Add plain patterns in <code>.vaultignore</code> (no symlinks or rsync filter modifiers). Neither <code>.git</code> nor <code>.vaultignore</code> is ever pulled back.</li>
+        <li><strong>No accidental live mount:</strong> Plain <code>vault</code> refuses to mount a copy-mode VM unless you explicitly pass <code>vault --rebind</code>.</li>
+      </ul>
+
+      <h2 id="ai-tmp">Throwaway MicroVMs (<code>ai-tmp</code>)</h2>
+      <p>Need an instant, disposable Linux sandbox using Apple's native <code>container</code> runtime? <code>ai-tmp</code> boots in under a second and destroys the microVM automatically on exit:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>ai-tmp                <span class="c"># Zero Mac files, OpenCode with host ai-proxy</span>
+ai-tmp .              <span class="c"># Live-mount only $PWD at /workspace</span>
+ai-tmp --copy         <span class="c"># Filtered copy + escaped diff preview on exit</span>
+ai-tmp --copy --apply <span class="c"># Validate against .git/excluded collisions and apply</span>
+ai-tmp shell          <span class="c"># Open bash instead of OpenCode</span></pre>
+      </div>
+
+      <h2 id="apis">GitHub, Custom APIs &amp; Password Managers</h2>
+      <p>Agents have zero access to GitHub or external APIs by default. Opt in per session while keeping credentials on your Mac:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre><span class="c"># 1. Read-only GitHub issues, PRs, and Actions for one repository</span>
+ai-keys set github
+vault --github owner/repo
+
+<span class="c"># 2. Custom HTTPS APIs pinned to your org/repo in ~/.config/ai-vault/services.json</span>
+mkdir -p ~/.config/ai-vault
+cp config/services.example.json ~/.config/ai-vault/services.json
+ai-keys set sentry
+vault --service sentry --service cloudflare-dns</pre>
+      </div>
+
+      <h3>Using 1Password, Proton Pass, or KeePassXC</h3>
+      <p>Add <code>key_command</code> to any service (or <code>"github"</code>) in <code>~/.config/ai-vault/services.json</code>. Your Mac runs the command directly (no shell) before touching the VM and pipes the key straight into <code>ai-proxy</code> via stdin:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>{
+  "sentry": {
+    "url": "https://sentry.io/api/0/organizations/YOUR-ORG",
+    "allow": ["GET /issues/", "GET /issues/*/"],
+    "key_command": ["op", "read", "op://Dev/Sentry/token"]
+  },
+  "github": {
+    "key_command": ["pass-cli", "item", "view", "pass://Dev/GitHub/token"]
+  }
+}</pre>
+      </div>
+
+      <h2 id="two-agents">Two Agents on One Project</h2>
+      <p>You can have one model write changes and a second model review them inside the same isolated copy-mode VM using a local Git branch:</p>
+      <ol>
+        <li>Boot a copy-mode VM (<code>vault --copy --no-proxy</code>), confirm <code>git status</code> works (or run <code>git init -b main</code> if needed), and create a branch (<code>git switch -c task</code>).</li>
+        <li>Run the writer agent (e.g., <code>vault --copy --no-proxy claude</code>) to implement the task, run tests, and commit.</li>
+        <li>Run the reviewer in read-only mode:
+          <div class="code-block">
+            <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>vault --copy --no-proxy codex exec --sandbox read-only \
+  "Review the branch task against main. Report only real bugs: file, line, smallest fix."</pre>
+          </div>
+        </li>
+        <li>Iterate up to two rounds, then run <code>vault-pull</code> to inspect and apply changes on your Mac.</li>
+      </ol>
+      <p>Keep <strong>Network isolation</strong> off while signing into subscriptions, and remember <code>vault-base</code> ships with OpenCode pre-installed (install <code>claude</code>/<code>codex</code> inside the VM as needed).</p>
+
+      <h2 id="vault-ssh">Experimental: Desktop Apps via SSH (<code>vault-ssh</code>)</h2>
+      <p>Use the <strong>Codex Desktop</strong> app or <strong>Claude Desktop</strong> GUI against an isolated copy-mode VM without giving the app direct access to your Mac:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre><span class="c"># Add once at the top of ~/.ssh/config:  Include ai-vault/*.config</span>
+AI_VAULT_LIVE_SWITCH=off vault --copy --no-proxy true
+vault-ssh
+<span class="c"># Connect to the printed host in Codex (Settings &gt; Connections &gt; SSH &gt; Add)</span>
+<span class="c"># or Claude Desktop (Code &gt; Add SSH connection), then:</span>
+vault-pull
+vault-ssh --remove</pre>
+      </div>
+      <div class="callout warn">
+        <strong>Security caveats:</strong> Desktop apps sign in inside the VM (no <code>ai-proxy</code>, no <code>vault-ui</code> activity log, requires unsealed networking). Anthropic warns that a compromised SSH host can act as you in Claude Desktop. Use <code>vault-ssh</code> only on trusted repositories.
+      </div>
+
+      <h2 id="macos-vms">Experimental: macOS Project VMs (<code>--os macos</code>)</h2>
+      <p>Need Xcode or an iOS Simulator? Plan for a 32 GB+ Mac and a 300 GB vault disk, then run the 2-step base setup:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>vault-init-base --os macos          <span class="c"># Step 1: boot clean macOS base, install Xcode &amp; CLI tools</span>
+vault-init-base --os macos          <span class="c"># Step 2: verify clean base (no logins/certs) &amp; seal template</span>
+vault --os macos --no-proxy claude  <span class="c"># Always copy mode (~/workspace, zero host mounts)</span>
+vault-pull --os macos               <span class="c"># Pull &amp; review snapshot</span></pre>
+      </div>
+
+      <h2 id="testing">Running Tests</h2>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy>Copy</button>
+<pre>bash tests/verify-local.sh          <span class="c"># Fast offline regression suite (no live VMs needed)</span>
+./tests/verify.sh                   <span class="c"># Full test suite (includes live Lima &amp; container checks)</span>
+zsh tests/verify-protection-mac.zsh <span class="c"># Real-VM network isolation &amp; live-mount guard checks</span>
+zsh tests/verify-ssh-mac.zsh        <span class="c"># Real-VM vault-ssh checks</span></pre>
+      </div>
+    </main>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span><strong>ai-vault</strong> - MIT License - Apple Silicon macOS 26+</span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="commands.html">Commands</a>
+        <a href="security.html">Security &amp; Threat Model</a>
+        <a href="https://github.com/0xStorm1337/ai-vault" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -419,8 +419,8 @@ Subcommands:
   keys <list|set|rm> [provider]   Manage macOS Keychain API keys for ai-proxy
   vm-name <dir>                   Compute per-project Lima VM instance name
   git-fingerprint <dir>           Fingerprint Git config, hooks and pointers in a project
-  init-base                       Create golden 'vault-base' VM with Rosetta & OpenCode v2
-  upgrade                         Upgrade OpenCode v2 in vault-base and rebuild ai-ephemeral
+  init-base [--os linux|macos]    Create golden 'vault-base' (or 'vault-base-macos') VM
+  upgrade [--os macos]            Upgrade OpenCode v2 in vault-base and rebuild ai-ephemeral
   app [folder]                    Create ai-vault.app, which opens the dashboard (default: ~/Applications)
   ls                              List all VMs inside the encrypted AI Vault
   ui [--demo]                     Open the activity dashboard in your browser

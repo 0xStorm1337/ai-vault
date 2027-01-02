@@ -950,6 +950,9 @@ def main() -> int:
     activity = None
     if args.activity_file:
         sys.dont_write_bytecode = True
+        bin_dir = os.path.dirname(os.path.abspath(__file__))
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
         from ai_vault_activity import Recorder
 
         activity = Recorder(args.activity_file, [cap_token, *redact_secrets])

@@ -347,6 +347,7 @@ _ai_vault_guard_start() {
 # $1 private folder, $2 address to listen on, $3 address of ai-proxy or nothing, then more options.
 # Sets reply to the process, the port and the variables that programs in the guest use to find it.
 _ai_vault_gate_start() {
+  emulate -L zsh
   local work="$1" address="$2" ai_proxy="$3" token port url name
   shift 3
   token="$(openssl rand -hex 24)"
@@ -409,6 +410,7 @@ _ai_vault_session_state() {
 
 # Sessions that use a VM right now, so that the last one can stop it.
 _ai_vault_other_sessions() {
+  emulate -L zsh
   local file
   for file in "$AI_VAULT_LIMA/$1/ai-vault-sessions"/<->(N); do
     [[ "${file:t}" != "$$" ]] || continue
@@ -821,7 +823,7 @@ EOF
     (( use_proxy )) || proxy_args+=(--no-ai-keys)
     use_proxy=1
     setopt local_options no_xtrace  # `set -x` would print the keys. It is restored when vault returns.
-    service_keys="$("$AI_VAULT_HOME/bin/ai-proxy" --print-service-keys "${proxy_args[@]}")" || return 1
+    service_keys="$(python3 -I "$AI_VAULT_HOME/bin/ai-proxy" --print-service-keys "${proxy_args[@]}")" || return 1
   fi
   _ai_vault_ensure_unlocked || return 1
 
@@ -970,7 +972,7 @@ EOF
     # A private folder: nobody else can create the file first and point the session at another port.
     ready_file="$(mktemp -d "${TMPDIR:-/tmp}/ai-proxy.XXXXXX")/ready" || return 1
     # `print` is a builtin, so the keys never appear in process arguments or the environment.
-    print -r -- "$service_keys" | AI_PROXY_CAP_TOKEN="$cap_token" "$AI_VAULT_HOME/bin/ai-proxy" --keys-stdin \
+    print -r -- "$service_keys" | AI_PROXY_CAP_TOKEN="$cap_token" python3 -I "$AI_VAULT_HOME/bin/ai-proxy" --keys-stdin \
       --stop-with-pid $$ --bind 127.0.0.1 --port 0 --ready-file "$ready_file" --activity-file "$activity" "${proxy_args[@]}" >/dev/null 2>&1 &
     proxy_pid=$!
     service_keys=""
@@ -1410,13 +1412,15 @@ vault-rm() {
   _ai_vault_ensure_unlocked || return 1
   [[ -z $os ]] || _ai_vault_workspace "$vm_name" "$os" >/dev/null || return 1
   LIMA_HOME="$AI_VAULT_LIMA" limactl stop "$vm_name" 2>/dev/null || true
-  LIMA_HOME="$AI_VAULT_LIMA" limactl delete "$vm_name"
+  LIMA_HOME="$AI_VAULT_LIMA" limactl delete "$vm_name" || return 1
+  rm -f "$HOME/.ssh/ai-vault/$vm_name.config" 2>/dev/null || true
 }
 
 # Stop ALL running Vault VMs and immediately re-lock/encrypt the volume
 # Lima calls a VM Broken when its host process is gone or no longer answers, for example after
 # the vault volume was ejected by force. A normal stop cannot reach it. Its disk is kept.
 vault-repair() {
+  emulate -L zsh
   local name="${1:-}" names st
   if (( $# != 1 )) || [[ -z $name || $name == -* ]]; then
     echo "Usage: vault-repair <vm>" >&2
@@ -1624,7 +1628,7 @@ EOF
     cap_token="ai_cap_$(openssl rand -hex 24)"
     ready_file="$(mktemp -d "${TMPDIR:-/tmp}/ai-proxy-tmp.XXXXXX")/ready" || return 1
 
-    AI_PROXY_CAP_TOKEN="$cap_token" "$AI_VAULT_HOME/bin/ai-proxy" \
+    AI_PROXY_CAP_TOKEN="$cap_token" python3 -I "$AI_VAULT_HOME/bin/ai-proxy" \
       --stop-with-pid $$ --bind "$bridge_ip" --port 0 \
       --allow-cidr "$bridge_subnet" --fallback-bind-any \
       --ready-file "$ready_file" --activity-file "$activity" >/dev/null 2>&1 &
