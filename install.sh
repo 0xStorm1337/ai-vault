@@ -5,11 +5,13 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKIP_BUILD=0
 SKIP_BREW=0
+BUNDLED=0  # started by ai-vault.app, which brings its own icon and keeps an existing image
 
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
     --skip-brew)  SKIP_BREW=1 ;;
+    --bundled)    BUNDLED=1 ;;
     -h|--help)
       echo "Usage: ./install.sh [--skip-brew] [--skip-build]"
       exit 0
@@ -37,7 +39,8 @@ if ! has_rosetta; then
   fi
 fi
 
-chmod +x "$REPO_ROOT/bin/ai-proxy" "$REPO_ROOT/bin/ai-sandbox" "$REPO_ROOT/tests/verify.sh"
+chmod +x "$REPO_ROOT/bin/ai-proxy" "$REPO_ROOT/bin/ai-sandbox"
+[[ ! -f "$REPO_ROOT/tests/verify.sh" ]] || chmod +x "$REPO_ROOT/tests/verify.sh"  # not in ai-vault.app
 
 if (( ! SKIP_BREW )); then
   echo "==> Ensuring lima, container, and jq are installed..."
@@ -60,6 +63,10 @@ fi
 
 "$REPO_ROOT/bin/ai-sandbox" check-rsync || exit 1
 
+if (( BUNDLED )) && container image inspect ai-ephemeral >/dev/null 2>&1; then
+  echo "==> Keeping the ai-ephemeral image. Update it with vault-upgrade."
+  SKIP_BUILD=1
+fi
 if (( ! SKIP_BUILD )); then
   echo "==> Building ai-ephemeral microVM image (Node 22 + OpenCode v2)..."
   # The container network has no IPv6 route, and its DNS relay fails on long IPv6 answers (registry.npmjs.org).
@@ -74,8 +81,17 @@ if [[ -d "/Applications/iTerm.app" ]]; then
   cp "$REPO_ROOT/iterm2/ai-sandbox.json" "$ITERM_DIR/ai-sandbox.json"
 fi
 
-echo "==> Installing the ai-vault app (buttons for each command, and the activity log)..."
-"$REPO_ROOT/bin/ai-sandbox" app || true
+if (( BUNDLED )); then
+  # An icon from an older installation would still open the older code.
+  old="$HOME/Applications/ai-vault.app"
+  if [[ ! -L "$old" && "$(plutil -extract CFBundleIdentifier raw "$old/Contents/Info.plist" 2>/dev/null)" == ai-vault.dashboard ]]; then
+    echo "==> Removing the older ai-vault icon from ~/Applications..."
+    rm -rf "$old"
+  fi
+else
+  echo "==> Installing the ai-vault app (buttons for each command, and the activity log)..."
+  "$REPO_ROOT/bin/ai-sandbox" app || true
+fi
 
 echo "==> Wiring shell integration into ~/.zshrc..."
 ZSHRC="$HOME/.zshrc"
@@ -135,6 +151,10 @@ PY
 echo ""
 echo "ai-vault installed successfully!"
 echo ""
+if (( BUNDLED )); then
+  echo "The ai-vault window opens now. The commands work in new Terminal windows."
+  exit 0
+fi
 echo "Next: open the ai-vault app and follow the buttons (Create your vault, Unlock it, ...):"
 echo "    open ~/Applications/ai-vault.app"
 echo ""

@@ -1,4 +1,5 @@
 #!/bin/zsh
+export AI_VAULT_LIVE_SWITCH=off AI_VAULT_SETTINGS=/nonexistent/settings.json  # not the settings of this Mac
 set -eu
 source "${0:A:h:h}/shell/ai-sandbox.zsh"
 tmp=$(mktemp -d)

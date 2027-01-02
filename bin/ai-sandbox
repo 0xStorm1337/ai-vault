@@ -325,6 +325,7 @@ cmd_app() {
   plutil -insert CFBundleIconFile -string icon "$plist"
   plutil -insert LSUIElement -bool true "$plist"  # it only opens the browser
   plutil -insert LSArchitecturePriority -json "[\"arm64\"]" "$plist"  # else macOS asks for Rosetta to run a script
+  rm -f "$contents/Resources/icon.icns"  # cp cannot write over a read-only file of an earlier app
   cp "$REPO_ROOT/ui/icon.icns" "$contents/Resources/icon.icns"
   # Finder does not read ~/.zshrc, so keep custom vault paths here.
   local env_lines=""
@@ -373,10 +374,12 @@ cmd_ls() {
   done
 }
 
+# Without a name: the default network, with a fallback. A named network has to be there and ready.
 cmd_container_net() {
+  local network="${1:-default}"
   if command -v container >/dev/null 2>&1; then
     local info
-    info="$(container network inspect default 2>/dev/null || true)"
+    info="$(container network inspect "$network" 2>/dev/null || true)"
     if [[ -n "$info" ]]; then
       local gw subnet
       gw="$(printf '%s' "$info" | jq -r '.[0].status.ipv4Gateway // empty' 2>/dev/null || true)"
@@ -387,6 +390,7 @@ cmd_container_net() {
       fi
     fi
   fi
+  [[ "$network" == default ]] || return 1
   printf "192.168.64.1 192.168.64.0/24\n"
 }
 

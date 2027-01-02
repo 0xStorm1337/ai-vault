@@ -93,6 +93,7 @@ let seen = "";
 let open = null; // { id, events, offset, filter, search, window, oldest, shown, expanded }
 let timer = 0;
 let control = false; // the page with the buttons
+let protection = false; // the page with the switches
 
 async function ask(path, body) {
   const answer = await fetch(path, {
@@ -122,7 +123,7 @@ async function refresh() {
     }
     state = next;
     stopped("");
-    const print = JSON.stringify([next.locked, next.sessions, next.machines, next.setup, next.job]);
+    const print = JSON.stringify([next.locked, next.sessions, next.machines, next.setup, next.job, next.mismatches]);
     if (print !== seen || changed) {
       seen = print;
       render();
@@ -132,9 +133,9 @@ async function refresh() {
       stopped("This page has expired. Open the ai-vault app again, or run vault-ui.");
       return;
     }
-    stopped("ai-vault is not running. Open the ai-vault app again, or run vault-ui.");
+    stopped("ai-vault was closed or updated. Close this page, then open the ai-vault app again or run vault-ui.");
   }
-  if (!document.hidden) timer = setTimeout(refresh, busy() ? 700 : 2500);
+  if (!document.hidden) timer = setTimeout(refresh, busy() ? 700 : protection ? 2000 : 2500);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
@@ -206,6 +207,7 @@ function route() {
   const id = (location.hash.match(/^#\/s\/([0-9a-f-]+)$/) || [])[1];
   open = id ? { id, events: [], calls: new Map(), offset: 0, filter: "all", search: "", window: null, oldest: false, shown: PAGE, expanded: new Set() } : null;
   control = location.hash === "#/control";
+  protection = location.hash === "#/protection";
   document.body.classList.toggle("open", Boolean(id));
   $("main").replaceChildren();
   $("main").scrollTop = 0;
@@ -220,6 +222,18 @@ function render() {
   if (!state) return;
   $("demo").hidden = !state.demo;
   $("vault").replaceChildren(el("span", { class: `dot ${state.locked ? "" : "running"}` }), !state.setup.vault ? "No vault yet" : state.locked ? "Vault locked" : "Vault unlocked");
+  $("to-protection").toggleAttribute("aria-current", protection);
+  if (protection) {
+    filters.hidden = true;
+    document.body.classList.remove("control");
+    document.body.classList.add("protection");
+    $("to-activity").toggleAttribute("aria-current", false);
+    $("to-control").toggleAttribute("aria-current", false);
+    $("to-activity").hidden = state.locked;
+    drawProtection();
+    return;
+  }
+  document.body.classList.remove("protection");
   const buttons = control || state.locked; // without the log there is nothing else to show
   filters.hidden = buttons;
   document.body.classList.toggle("control", buttons);
@@ -371,11 +385,11 @@ function problems(s) {
 function drawSessions() {
   const nodes = [];
   let day = "";
-  for (const s of chosenSessions()) {
-    if (dayName(s.start) !== day) nodes.push(el("h2", {}, day = dayName(s.start)));
+  for (const s of chosenSessions().sort((a, b) => b.last - a.last)) {
+    if (dayName(s.last) !== day) nodes.push(el("h2", {}, day = dayName(s.last)));
     const total = actions(s);
     nodes.push(el("a", { class: "session", href: `#/s/${s.id}`, "aria-current": open && open.id === s.id ? "page" : null },
-      el("div", { class: "line" }, el("span", { class: `dot ${s.state}` }), el("span", { class: "name" }, project(s)), el("span", { class: "when" }, clock(s.start))),
+      el("div", { class: "line" }, el("span", { class: `dot ${s.state}` }), el("span", { class: "name" }, project(s)), el("span", { class: "when", title: `Last action. Started ${dayName(s.start)}, ${clock(s.start)}` }, clock(s.last))),
       el("div", { class: "detail" }, [agent(s), s.state === "running" ? "running" : s.state === "interrupted" ? "end not recorded" : s.where !== "pull" && duration(s.end - s.start),
         s.where === "pull" ? plural(s.counts.file || 0, "file") : total ? plural(total, "action") : null].filter(Boolean).join(" · "),
       problems(s).map(([name, text]) => el("div", { class: "alert" }, icon(name, name === "blocked" ? "critical" : "warning"), text)))));
@@ -656,6 +670,54 @@ function eventList() {
         time, el("span", { class: "kind" }, d.mark || el("span", { class: `swatch c-${d.type}` }), d.kind), el("span", { class: "text mono" }, d.text), el("span", { class: "state" }, d.state)),
       expanded ? el("div", { class: "more" }, e.k === "git" ? null : el("pre", {}, d.text), d.facts.filter(([, v]) => v).map(([k, v]) => el("div", {}, el("span", { class: "quiet" }, `${k}: `), v))) : null);
   }), hidden > 0 ? el("button", { class: "older", type: "button", onclick: () => { open.shown += PAGE; render(); } }, `Show ${number(Math.min(hidden, PAGE))} more of ${number(hidden)}`) : null);
+}
+
+// ---------------------------------------------------------------- protection
+
+const PROTECTIONS = [
+  { name: "network_isolation", title: "Network isolation",
+    text: "The machine can only use the AI services and APIs you allow in ai-vault. Your Mac blocks everything else, also your local network. When you turn it off, running agents get web access.",
+    on: "Only ai-proxy: AI services with a saved key, and services you allow with --github or --service",
+    off: "Web access: pages, npm, pip and Git over HTTPS. Not Git over SSH, ping or your local network",
+    cost: "npm install, pip, git clone and web pages stop working in the machine" },
+  { name: "live_mount_guard", title: "Live-mount guard",
+    text: "Checks your project folder about every second while an agent can change it. If a Git hook or Git setting changes, the machine is stopped.",
+    on: "Stops the session on a change, and stops the machine when the last session ends",
+    off: "Only a warning after the session",
+    cost: "git push -u, git config and installing hooks also end the session" },
+];
+
+const toggle = (name, title, active, partial) => el("button", { type: "button", class: `switch ${partial ? "partial" : ""}`, role: "switch", "aria-checked": String(active),
+  "aria-label": title, "data-focus": name, disabled: busy() || state.demo, onclick: () => act("protect", `${name}:${active ? "off" : "on"}`) }, el("span", { class: "knob" }));
+
+function drawProtection() {
+  const main = $("main"), on = state.setup.protection, focused = document.activeElement && document.activeElement.getAttribute("data-focus"), had = main.contains(document.activeElement);
+  const failed = refused || (state.job && ["protect", "stop", "stop-tmp"].includes(state.job.action) && state.job.state !== "done");
+  main.replaceChildren(
+    el("h1", {}, "Protection"),
+    el("p", { class: "quiet" }, state.demo ? "This is sample data, so the switches are off." : "You can switch while agents work. If a running machine cannot follow, the switch is amber and the machine is listed."),
+    Object.values(state.mismatches || {}).some((one) => one.different.length || one.starting.length) ? el("p", { class: "quiet checking", role: "status" }, el("span", { class: "dot running" }), "Checking every 2 seconds") : "",
+    failed ? jobCard() : "",
+    on ? "" : el("div", { class: "note", role: "alert" }, icon("warning", "warning"), el("div", {}, "The saved switches cannot be read, so no session can start. Set a switch to repair this.")),
+    el("section", {}, PROTECTIONS.map(({ name, title, text }) => {
+      const active = Boolean(on && on[name]);
+      const { different, starting, gated, unknown } = (state.mismatches || {})[name] || { different: [], starting: [], gated: [], unknown: state.demo || !on ? [] : ["The check"] };
+      const partial = different.length + unknown.length > 0; // the switch and what runs do not match, or nobody knows
+      return el("div", { class: "card" }, el("div", { class: "switch-row" },
+        el("div", { class: "words" }, el("h3", {}, title), el("p", { class: "quiet" }, text)),
+        el("span", { class: partial ? "pill warn" : "quiet" }, `${active ? "On" : "Off"}${different.length ? active ? ", not active everywhere" : ", still blocked" : partial ? ", not checked" : ""}`),
+        toggle(name, title, active, partial)),
+        unknown.length ? el("p", { class: "gap" }, icon("warning", "warning"), el("span", {}, `${unknown.join(" and ")} did not answer, so machines that already run could not be checked.`)) : null,
+        different.map((vm) => el("div", { class: "gap" }, icon("warning", "warning"),
+          el("span", {}, el("b", { class: "mono" }, vm.name), vm.folder ? [" (", el("span", { class: "mono" }, vm.folder), ")"] : "", name === "live_mount_guard" ? " runs without the live-mount guard" : active ? " was started with an open network. After one restart you can switch it while it runs" : " stays blocked until it stops", active ? ". Stopping it ends the agents in it." : ". It cannot be opened while it runs. Stop it, then start the agent again."),
+          button("Stop it now", vm.action, vm.name, { danger: true, about: vm.name }))),
+        gated.length ? el("div", { class: "gap quiet" }, icon("info"), el("span", {}, `${gated.join(", ")} ${active ? "no longer has" : "now has"} web access. The agent keeps running.`)) : null,
+        starting.length ? el("p", { class: "gap quiet" }, el("span", { class: "dot running" }), `${starting.join(", ")} is starting. The agent starts after the protection is active.`) : null);
+    })),
+    el("section", {}, el("h2", {}, "What each position does"), el("div", { class: "card scroll" }, el("table", {},
+      el("tr", {}, ["Feature", "Switch on", "Switch off", "What you give up"].map((h) => el("th", {}, h))),
+      PROTECTIONS.map(({ title, on: yes, off, cost }) => el("tr", {}, [title, yes, off, cost].map((cell) => el("td", {}, cell))))))));
+  if (had && focused) [...main.querySelectorAll("[data-focus]")].find((node) => node.getAttribute("data-focus") === focused)?.focus();
 }
 
 route();

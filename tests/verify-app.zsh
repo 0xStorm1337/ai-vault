@@ -20,6 +20,7 @@ codesign --verify --strict "$app" || fail signature
 run() { (cd "$tmp" && env -i HOME="$tmp" MARK="$tmp/mark" PATH=/usr/bin:/bin "$app/Contents/MacOS/ai-vault"); }
 run
 [[ "$(<"$tmp/mark")" == $'/Volumes/AIVault\n/Volumes/AIVault/lima\n'"$tmp/.ai-vault.sparsebundle" ]] || fail 'default volume'
+chmod 444 "$app/Contents/Resources/icon.icns"
 AI_VAULT_VOL="$tmp/my \$vol" AI_VAULT_LIMA="$tmp/custom lima" AI_VAULT_BUNDLE="$tmp/my 'vault'.sparsebundle" \
   "$checkout/bin/ai-sandbox" app "$tmp/apps" >/dev/null  # again, over the first
 codesign --verify --strict "$app" || fail 'signature after an update'

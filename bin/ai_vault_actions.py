@@ -10,17 +10,21 @@ anything by itself. Secrets go to the tools through stdin, never as an argument 
 Zero external dependencies (Python 3 standard library only).
 """
 
+from datetime import datetime
 import getpass
+import json
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
 
 import ai_vault_activity as activity
+import ai_vault_switches as switches
 
 ROOT = Path(__file__).resolve().parent.parent
 OSASCRIPT = "/usr/bin/osascript"
@@ -28,6 +32,9 @@ DISKUTIL = "/usr/sbin/diskutil"
 OPEN = "/usr/bin/open"
 SECURITY = "/usr/bin/security"
 MIN_PASSPHRASE = 12
+
+# The launcher (_ai_vault_protection) reads the same file when a session starts.
+PROTECTIONS = {"network_isolation": "network isolation", "live_mount_guard": "the live-mount guard"}
 MAX_LINES = 200
 KEY_CACHE_SECONDS = 15
 BASES = ("vault-base", "vault-base-macos")
@@ -101,6 +108,61 @@ class Cancelled(Exception):
     pass
 
 
+def read_protection():
+    """On or off for each switch, or None when the file cannot be read."""
+    try:
+        data = switches.load()
+    except (OSError, ValueError):
+        return None
+    return {name: data.get(name, False) for name in PROTECTIONS}
+
+
+def network_changed():
+    """When network isolation was last switched here, or 0."""
+    try:
+        return float(switches.load().get("network_isolation_changed", 0))
+    except (OSError, ValueError, TypeError):
+        return 0
+
+
+def started(settings):
+    """When a container was created. Unknown counts as now."""
+    try:
+        text = settings["creationDate"]
+        if isinstance(text, (int, float)):  # seconds since 2001
+            return text + 978307200
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError, AttributeError):
+        return time.time()
+
+
+def throwaway_containers():
+    """Running ai-tmp containers. None means that Apple's container tool did not answer."""
+    program = shutil.which("container") or shutil.which("container", path="/opt/homebrew/bin:/usr/local/bin")
+    if not program:
+        return []
+    quiet = {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 15}
+    try:
+        # Ask for the service first: without it no container runs, but "list" can wait for it until the timeout.
+        if subprocess.run([program, "system", "status"], stdout=subprocess.DEVNULL, check=False, **quiet).returncode:
+            return []
+        answer = subprocess.run([program, "list", "--format", "json"], stdout=subprocess.PIPE, check=True, **quiet)
+        found = []
+        for box in json.loads(answer.stdout or b"[]"):
+            settings = box["configuration"]
+            if "ai-ephemeral" not in settings["image"]["reference"]:
+                continue
+            labels, mounts = settings.get("labels") or {}, settings.get("mounts") or []
+            # Without a label it was started by an older version, which had no switches.
+            guard = labels.get("ai-vault.guard", "0" if mounts else "none")
+            found.append({"name": settings["id"], "isolated": labels.get("ai-vault.isolated") == "1",
+                          "guarded": guard in ("1", "none"), "gated": labels.get("ai-vault.gate") == "1", "used": True, "since": started(settings),
+                          "folder": mounts[0].get("source") if mounts else None})
+        return found
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
 class Actions:
     def __init__(self, volume, lima, bundle, machines):
         self.volume, self.lima, self.bundle = volume, lima, bundle
@@ -114,9 +176,10 @@ class Actions:
         self._scripts = None
         self._actions = {
             "create": self._create, "unlock": self._unlock, "lock": self._lock_vault, "setup-vm": self._setup_vm,
-            "upgrade": self._upgrade, "stop": self._stop, "stop-all": self._stop_all, "repair": self._repair,
+            "upgrade": self._upgrade, "stop": self._stop, "stop-all": self._stop_all, "stop-tmp": self._stop_tmp, "repair": self._repair,
             "delete": self._delete,
             "key-set": self._key_set, "key-remove": self._key_remove, "terminal": self._terminal,
+            "protect": self._protect,
             "log": self._log, "log-keep": self._log_keep, "log-preview": self._log_preview,
             "log-clean": self._log_clean,
         }
@@ -155,7 +218,8 @@ class Actions:
             return {**job, "lines": list(job["lines"][-MAX_LINES:])} if job else None
 
     def setup(self):
-        return {"vault": os.path.exists(self.bundle), "keys": self._saved_keys(), "logs": self._log_settings()}
+        return {"vault": os.path.exists(self.bundle), "keys": self._saved_keys(), "logs": self._log_settings(),
+                "protection": read_protection()}
 
     def close(self):
         self.cancel()
@@ -356,6 +420,14 @@ class Actions:
         self._shell("vault-stop", self._known(name), failed=f"{name} could not be stopped.")
         return f"{name} is stopped."
 
+    def _stop_tmp(self, name):
+        if name not in [box["name"] for box in throwaway_containers() or []]:
+            raise Refused("This throwaway machine is not running any more.")
+        program = shutil.which("container") or shutil.which("container", path="/opt/homebrew/bin:/usr/local/bin")
+        if self._run([program, "kill", name])[0]:
+            raise Refused("The throwaway machine could not be stopped.")
+        return "The throwaway machine is stopped."
+
     def _stop_all(self, _):
         self._need_unlocked()
         self._shell("vault-stop", "--all", failed="Not every machine could be stopped.")
@@ -377,6 +449,26 @@ class Actions:
                            "pull. This cannot be undone. Project folders on your Mac stay.", "Delete")
         self._shell("vault-rm", name, failed=f"{name} could not be deleted.")
         return f"{name} is deleted."
+
+    # ------------------------------------------------------------ protection
+
+    def _protect(self, target):
+        name, _, value = target.partition(":")
+        if name not in PROTECTIONS or value not in ("on", "off"):
+            raise Refused("Unknown switch.")
+        label = PROTECTIONS[name]
+        if value == "off":  # the page alone must not be able to weaken the protection
+            effect = {"network_isolation": "Agents that run now get web access at once, and can send out what they have read.",
+                      "live_mount_guard": "Sessions that run now lose it at once."}[name]
+            self._ask(CONFIRM, f"Turn off {label}? {effect}", "Turn off")
+        try:
+            switches.save(name, value == "on")
+        except OSError as error:
+            raise Refused("The switch could not be saved.") from error
+        except ValueError as error:
+            raise Refused(f"{switches.PATH} is damaged and was not changed, because it also holds your activity log "
+                          "settings. Correct or delete this file.") from error
+        return f"{label[0].upper()}{label[1:]} is {value}."
 
     # ------------------------------------------------------------ API keys
 

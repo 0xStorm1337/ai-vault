@@ -1,4 +1,5 @@
 #!/bin/zsh
+export AI_VAULT_LIVE_SWITCH=off AI_VAULT_SETTINGS=/nonexistent/settings.json  # not the settings of this Mac
 # vault/oc --github and --service with the real ai-proxy, a fake Lima and a fake SSH tunnel.
 set -eu
 source "${0:A:h:h}/shell/ai-sandbox.zsh"

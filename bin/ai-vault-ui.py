@@ -42,6 +42,8 @@ IDLE_SECONDS = 15 * 60
 IDLE_CHECK_SECONDS = 5
 MAX_REPLY_BYTES = 4 * 1024 * 1024
 VM_CACHE_SECONDS = 15
+WAITING_CACHE_SECONDS = 1.5  # while a protection switch waits for a machine: the page asks every 2 seconds
+STARTING_SECONDS = 180
 MAX_REQUEST_BYTES = 1000
 HOUR = 3600 * 1000
 
@@ -178,22 +180,94 @@ class Machines:
     def __init__(self, volume, lima):
         self.volume = volume
         self.lima = lima
-        self._cached = (0.0, None)
+        self._cached = self._boxes = (0.0, None)
+        self._keep = VM_CACHE_SECONDS
         self._lock = threading.Lock()
 
     def list(self):
         """None means that Lima is missing or did not answer."""
         with self._lock:
             when, value = self._cached
-            if time.monotonic() - when > VM_CACHE_SECONDS or not when:
+            if time.monotonic() - when > self._keep or not when:
                 value = self._ask()
                 self._cached = (time.monotonic(), value)
             return value
 
     def fresh(self):
         with self._lock:
-            self._cached = (0.0, None)
+            self._cached = self._boxes = (0.0, None)
         return self.list()
+
+    def mismatches(self, switches, locked):
+        """What runs differently from each switch: without it when it is on, or still blocked when it is off.
+        Also which VMs are starting with it, and which tools did not answer."""
+        if not switches:
+            return {}
+        machines, boxes = [] if locked else self.list(), self._throwaway()
+        unknown = [tool for tool, answer in (("Lima", machines), ("Apple container", boxes)) if answer is None]
+        running = [vm for vm in machines or [] if vm["status"] not in ("Stopped", None) and
+                   vm["name"] not in ai_vault_actions.BASES]
+        found = [{**vm, "action": "stop", "folder": vm["mount"]} for vm in running] + \
+                [{**box, "action": "stop-tmp"} for box in boxes or []]
+        result = {}
+        changed = ai_vault_actions.network_changed()
+        # A web gate and a guard follow their switches, so only sessions without a gate stay blocked.
+        blocked = [one for one in found if one["isolated"] is True and one["used"]]
+        for switch, field in (("network_isolation", "isolated"), ("live_mount_guard", "guarded")):
+            on, network = switches[switch], switch == "network_isolation"
+            different = [one for one in found if one[field] is False] if on else \
+                        [one for one in blocked if network and not one["gated"]]
+            result[switch] = {
+                "different": [{key: one[key] for key in ("name", "action", "folder")} for one in different],
+                "starting": [vm["name"] for vm in running if switches[switch] and vm[field] == "starting"],
+                # With web access now, or cut off from it since the switch was turned on.
+                "gated": [one["name"] for one in blocked if one["gated"] and (not on or one["since"] < changed)]
+                         if network else [],
+                "unknown": unknown}
+        waiting = any(one["different"] or one["starting"] for one in result.values())
+        self._keep = WAITING_CACHE_SECONDS if waiting else VM_CACHE_SECONDS
+        return result
+
+    def _throwaway(self):
+        with self._lock:
+            when, value = self._boxes
+            if time.monotonic() - when > self._keep or not when:
+                value = ai_vault_actions.throwaway_containers()
+                self._boxes = (time.monotonic(), value)
+            return value
+
+    def _vm_protection(self, name, mount):
+        """True, False or "starting" for each switch. Written by _ai_vault_start_vm and _ai_vault_session_state."""
+        folder = os.path.join(self.lima, str(name))
+        states, since = [], time.time()
+        try:
+            for entry in os.scandir(os.path.join(folder, "ai-vault-sessions")):
+                if entry.name.isdigit() and activity.process_start(int(entry.name)):
+                    with open(entry.path, encoding="utf-8") as handle:
+                        state = handle.read(100).strip()
+                    # A start that was cut off must not look like a start for ever.
+                    if not state.startswith("starting-") or time.time() - entry.stat().st_mtime < STARTING_SECONDS:
+                        states.append(state)
+                        since = min(since, entry.stat().st_mtime)
+        except OSError:
+            pass
+        isolated = False
+        try:
+            with open(os.path.join(folder, "ha.pid"), encoding="utf-8") as handle:
+                pid = str(int(handle.read(20)))
+            with open(os.path.join(folder, "ai-vault-offline"), encoding="utf-8") as handle:
+                record = handle.read(200).strip()
+            started = " ".join(subprocess.run(["/bin/ps", "-o", "lstart=", "-p", pid], stdout=subprocess.PIPE, timeout=5,
+                                              env={"TZ": "UTC0", "LC_ALL": "C"}, check=True).stdout.decode().split())
+            isolated = bool(started) and " ".join(record.split()) == f"{pid} {started}"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        sessions = [state.split() for state in states if state and not state.startswith("starting-")]
+        guarded = not mount or any("guard" in session for session in sessions)
+        starting = [state.split("-") for state in states if state.startswith("starting-")]
+        return {"isolated": isolated or ("starting" if any(s[1:2] == ["1"] for s in starting) else False),
+                "used": bool(sessions), "since": since, "gated": all("gate" in session for session in sessions),
+                "guarded": guarded or ("starting" if any(s[2:3] == ["1"] for s in starting) else False)}
 
     def _ask(self):
         program = shutil.which("limactl") or shutil.which("limactl", path="/opt/homebrew/bin")
@@ -213,6 +287,7 @@ class Machines:
                     "memory": vm.get("memory"), "disk": vm.get("disk"),
                     "mount": mounts[0].get("location") if mounts else None,
                 })
+                machines[-1].update(self._vm_protection(vm.get("name"), machines[-1]["mount"]))
             return machines
         except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
             return None
@@ -246,16 +321,27 @@ class Server(http.server.ThreadingHTTPServer):
         list_machines = self.machines.list
         if ended and ended != self._last_job:
             self._last_job, list_machines = ended, self.machines.fresh
+        setup = DEMO_SETUP if self.demo else self.actions.setup()
         return {
-            "now": activity.now_ms(), "locked": locked, "demo": self.demo, "job": job,
-            "setup": DEMO_SETUP if self.demo else self.actions.setup(),
+            "now": activity.now_ms(), "locked": locked, "demo": self.demo, "job": job, "setup": setup,
             "sessions": [] if locked else self.log.sessions(),
             "machines": [] if locked else DEMO_MACHINES if self.demo else list_machines(),
+            "mismatches": {} if self.demo else self.machines.mismatches(setup["protection"] or {}, locked),
         }
+
+    @staticmethod
+    def version():
+        """Changes when ai-vault is updated. The pages are read from disk, so an old process would get new pages."""
+        files = [*sorted(HERE.glob("*.py")), *sorted((HERE.parent / "ui").iterdir())]
+        try:
+            return [(file.name, file.stat().st_ino, file.stat().st_mtime_ns) for file in files]
+        except OSError:
+            return None
 
     def stop_when_idle(self):
         # A page in the background does not ask for data, so an open vault also counts as in use.
-        while self.actions.busy or time.monotonic() - self.last_used < IDLE_SECONDS:
+        started = self.version()
+        while self.actions.busy or time.monotonic() - self.last_used < IDLE_SECONDS and self.version() == started:
             if not self.demo and os.path.isdir(self.volume):
                 self.last_used = time.monotonic()
             time.sleep(IDLE_CHECK_SECONDS)
@@ -381,7 +467,8 @@ DEMO_MACHINES = [
     {"name": "vault-base", "status": "Stopped", "cpus": 6, "memory": 12 << 30, "disk": 100 << 30, "mount": None},
 ]
 DEMO_SETUP = {"vault": True, "keys": {name: name in ("anthropic", "openai")
-                                      for name in ai_vault_actions.KEYS}, "logs": {"on": True, "keep": None}}
+                                      for name in ai_vault_actions.KEYS}, "logs": {"on": True, "keep": None},
+              "protection": {name: False for name in ai_vault_actions.PROTECTIONS}}
 DEMO_STEPS = {
     "fix": [("read", "Read", "src/cart/total.ts"), ("read", "Grep", "applyDiscount  in src"),
             ("command", "Bash", "npm test -- cart"), ("edit", "Edit", "src/cart/total.ts"),

@@ -65,7 +65,19 @@ flowchart LR
 - **Lima 2.3+** and **upstream `rsync` 3.5.2+** (installed automatically by `./install.sh`; macOS's built-in `openrsync` is not used)
 - *(Optional)* **iTerm2** for automatic subtle background tinting and corner badges (`VAULT VM` / `EPHEMERAL`)
 
-### Step 1: Install
+### Install with the disk image
+
+Open `ai-vault.dmg`, drag **ai-vault** into Applications and open it there. It installs its tools with [Homebrew](https://brew.sh) in a Terminal window the first time. To update, replace the app with a newer one. Continue with Step 2.
+
+Check the download first, with `SHA256SUMS` from the same release in the same folder:
+
+```bash
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+It has to say `OK`. This finds a damaged or swapped file. It does not prove who made it: somebody who can change the release can change the list too. The app is not yet signed with an Apple Developer ID or notarized, so macOS asks you to allow it under **System Settings > Privacy & Security**. `packaging/build.sh <version>` builds the same files from source.
+
+### Step 1: Install from Source
 ```bash
 git clone https://github.com/0xStorm1337/ai-vault.git
 cd ai-vault
@@ -207,6 +219,17 @@ You can also open the **ai-vault** app with Spotlight or keep it in the Dock. `.
 
 ---
 
+### Protection Switches
+
+The **Protection** page has two switches. Both are off by default. A protection is active before the first command runs, or the session does not start. You can also switch while agents work: the live-mount guard follows at once, and a machine that was started with network isolation gets or loses web access within a second. That access goes through a proxy on your Mac (`HTTPS_PROXY`) and covers public internet addresses only, so `npm`, `pip`, `curl` and `git` over HTTPS work, but Git over SSH, `ping`, programs that ignore proxy settings and your local network do not. With `sudo`, use `sudo -E`, for example for `apt`. Every machine is sealed when it starts, so the switch always works later without a restart. If you need a normal network in a machine, set `AI_VAULT_LIVE_SWITCH=off` in your shell before you start it; turning on isolation then needs a restart. A switch is amber while a running VM or container does not match it: still open after you turn isolation on, or still blocked after you turn it off. A button stops that machine.
+
+| Switch | On | What you give up |
+| --- | --- | --- |
+| **Network isolation** | The guest reaches only `ai-proxy`: AI services with a saved key, and services you allow with `--github` or `--service`. For `vault`, macOS keeps the Lima host process from opening other connections, also to SSH or file sharing on your Mac. `ai-tmp` uses a host-only network, which needs macOS 26. | `npm install`, `pip`, `git clone` and web pages in the guest. Install tools before you turn it on. |
+| **Live-mount guard** | The project is checked about every second. If a file changes that can make Git run a program on your Mac, the VM or container is stopped at once. The VM also stops when its last session ends. | `git push -u`, `git config` and installing hooks in the guest also end the session. Commit and branch as usual. |
+
+Allowed services can still carry data out, `ai-tmp` can reach programs on your Mac that listen on all interfaces, and the guard leaves a gap of about a second. For projects you do not trust, use `--copy`.
+
 ## Copy Mode for Untrusted Repos (`--copy` + `vault-pull`)
 
 Live mounts let you edit files in your Mac IDE while the agent works (and `ai-vault` warns you at the end if a file changed that can make Git run a program on your Mac). For untrusted repos—or whenever you want **zero host mounts**—use **Copy Mode**:
@@ -235,7 +258,8 @@ vault-pull --apply --delete <dir>   # Same, plus apply deletions listed in the p
 The Codex app and Claude Desktop can work on a remote machine over SSH. `vault-ssh` makes a copy-mode VM such a machine: the window stays on your Mac, and the agent reads, edits and runs inside the VM.
 
 ```bash
-vault --copy --no-proxy true   # Create the isolated copy and leave the VM running
+# Create the isolated copy with a normal network, and leave the VM running
+AI_VAULT_LIVE_SWITCH=off vault --copy --no-proxy true
 vault-ssh                      # Write the SSH host and show its name and project folder
 vault-pull                     # Afterwards: review and bring the changes back
 vault-ssh --remove             # Forget the SSH host
@@ -251,6 +275,7 @@ Know the difference from `vault codex` and `vault claude`:
 - **The sign-in lives in the VM.** `ai-proxy` is not used, so your account token is on that machine. Codex must be installed and signed in there. Claude Desktop installs Claude Code and signs in by itself.
 - **Claude Desktop opens a way back.** [Anthropic warns](https://code.claude.com/docs/en/desktop-ssh) that whoever controls the remote machine can act as you in Claude and use some tools on your computer while connected. Do not use it for code you do not trust.
 - **No activity log.** These sessions are not shown in `vault-ui`.
+- **No network isolation.** The app needs a VM with a normal network, so `vault-ssh` refuses a sealed one. Turn network isolation off, run `vault-stop`, and start the VM as shown above.
 - A live mount is refused, and switching the VM to one removes the SSH host.
 - For a macOS VM add `--os macos` to `vault`, `vault-ssh` and `vault-pull`.
 

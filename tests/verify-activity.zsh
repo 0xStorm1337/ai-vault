@@ -1,4 +1,5 @@
 #!/bin/zsh
+export AI_VAULT_LIVE_SWITCH=off
 # vault, ai-tmp and vault-pull write the activity log, with the real ai-proxy and a fake guest.
 set -eu
 source "${0:A:h:h}/shell/ai-sandbox.zsh"

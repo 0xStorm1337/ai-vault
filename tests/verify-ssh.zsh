@@ -30,6 +30,15 @@ state Stopped '[]'
 run >/dev/null 2>&1 && fail 'accepted a stopped VM'
 [[ ! -e "$host" ]] || fail 'a refused VM left an SSH host'
 
+# A sealed VM (the default start) has no way out once its vault session has ended.
+state Running '[]'
+print $$ > "$vm/ha.pid"
+_ai_vault_host_process linux-test > "$vm/ai-vault-offline"
+out=$(run 2>&1) && fail 'accepted a sealed VM, where the app has no internet'
+[[ "$out" == *'AI_VAULT_LIVE_SWITCH=off'* ]] || fail 'no way out is named for a sealed VM'
+[[ ! -e "$host" ]] || fail 'a sealed VM left an SSH host'
+rm "$vm/ai-vault-offline"
+
 state Running '[]'
 out=$(run)
 [[ "$out" == *'Include ai-vault/*.config'* ]] || fail 'the setup line is not shown'

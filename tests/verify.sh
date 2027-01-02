@@ -27,6 +27,10 @@ for check in host-guard lazy-rsync tmp-return copy pull excludes rebind golden o
   zsh "$REPO_ROOT/tests/verify-$check.zsh" && pass "$check regression" || fail "$check regression"
 done
 zsh "$REPO_ROOT/tests/verify-network.zsh" && pass "network regression" || fail "network regression"
+python3 "$REPO_ROOT/tests/verify-live-guard.py" && pass "live-mount guard and switches" || fail "live-mount guard and switches"
+python3 "$REPO_ROOT/tests/verify-gate.py" && pass "web gate" || fail "web gate"
+python3 "$REPO_ROOT/tests/verify-update.py" && pass "dashboard ends after an update" || fail "dashboard ends after an update"
+zsh "$REPO_ROOT/tests/verify-protection.zsh" && pass "protection session wiring" || fail "protection session wiring"
 zsh "$REPO_ROOT/tests/verify-lock.zsh" && pass "lock regression" || fail "lock regression"
 
 echo ""
